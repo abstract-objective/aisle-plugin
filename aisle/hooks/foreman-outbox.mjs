@@ -192,8 +192,19 @@ export function pendingLines(entries, marks, { now = Date.now(), live = true } =
 /**
  * A post the room took (#seq) → each outbox line it carried, whole, marked posted: the newest unmarked of that text, the
  * one pendingLines offers (an older one is a Claim: dropped and made again, or a Slots: from before a restart).
+ * The read and the append happen under a lock of their own (<outbox>.posted.lock), held only for them: a post's hook that
+ * could not have the outbox lock marks here while a slow holder marks the same text, and each must see the other's mark,
+ * or both mark one line and an older one of that text is offered again (b17 review R5). Not had in its tries (one a
+ * killed hook left), the mark is appended all the same: a mark is never lost, at worst one line is offered twice.
  */
 export function markPosted(file, body, seq, now = Date.now()) {
+  let n = null;
+  const mark = () => { n = markPostedNow(file, body, seq, now); return n; };
+  withLock(`${file}.posted`, mark, { onBusy: mark });
+  return n ?? mark();
+}
+
+function markPostedNow(file, body, seq, now) {
   const entries = outboxEntries(file);
   const marks = postedMarks(file);
   const out = [];
@@ -350,22 +361,35 @@ export function readWords(link, listener, since, { note = false } = {}) {
 /** How many times a hook tries the outbox lock, 50 ms apart, before it gives up (5 seconds). */
 export const LOCK_TRIES = 100;
 /**
+ * How many times a hook tries the lock after EPERM or EACCES, which Windows gives for a moment while another hook removes the
+ * lock folder (a quarter of a second at 50 ms): a permission that stays denied gives up after these, not after LOCK_TRIES
+ * (b17 review R7: a read-only folder cost 5 s a lock, past the hook's 15 s timeout with two links).
+ */
+export const DENIED_TRIES = 5;
+/**
  * A lock beside a link's outbox, so two hooks of one chat (a post and a read at once) never lose each other's write. → fn's
- * value, or null when the lock was not had in LOCK_TRIES tries (b17 review R2 finding 5): fn never runs without it (onBusy,
+ * value, or null when the lock was not had in LOCK_TRIES tries, or in DENIED_TRIES after EPERM or EACCES (b17 review R2
+ * finding 5, R7): fn never runs without it (onBusy,
  * when given, runs once instead, for a write that is safe without a lock: an append, b17 review R4), and
  * only a lock this call made, its owner file still its own, is removed (one broken as stale and taken by another is not).
  */
-export function withLock(file, fn, { tries = LOCK_TRIES, waitMs = 50, staleMs = 30_000, onBusy = null } = {}) {
+export function withLock(file, fn, { tries = LOCK_TRIES, waitMs = 50, staleMs = 30_000, onBusy = null, mkdir = mkdirSync } = {}) {
   const lock = `${file}.lock`;
   const owner = join(lock, 'owner');
   const me = `${process.pid}-${randomBytes(4).toString('hex')}`;
   let mine = false;
+  let denied = 0;
   for (let i = 0; i < tries && !mine; i++) {
     try {
-      mkdirSync(lock);
+      mkdir(lock);
       mine = true;
     } catch (e) {
-      if (e?.code !== 'EEXIST') return null; // no folder for it: nothing this hook can write there either
+      // EPERM and EACCES: Windows gives these for a moment while another hook removes the lock folder, so they are tried
+      // again (b17 review R5), but only DENIED_TRIES times: a permission that stays denied must not cost the hook all
+      // LOCK_TRIES (R7). It then counts as busy, so onBusy runs and an append the folder still allows is made. Any other
+      // code but EEXIST: no folder for it, and nothing this hook can write there either.
+      if (e?.code === 'EPERM' || e?.code === 'EACCES') { if (++denied >= DENIED_TRIES) break; }
+      else if (e?.code !== 'EEXIST') return null;
       try { if (Date.now() - statSync(lock).mtimeMs > staleMs) rmSync(lock, { recursive: true, force: true }); } catch { /* gone */ }
       if (i + 1 < tries) pause(waitMs);
     }

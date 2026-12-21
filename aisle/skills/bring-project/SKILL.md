@@ -44,22 +44,59 @@ to: pass it as `room`.
   `git ls-tree -r --name-only <branch> aisle/PLAN.md`), stop and ask your user whether to use it,
   replace it or add to it. Never write a second, competing plan.
 
-## 2. Ask one thing if you must
+## 2. Ask until the goal is clear, before any file
 
-If the goal is not clear from what you read, ask your user one question: "In one line, what is this
-project for?" Use their words as the goal. Do not ask anything else before the draft.
+The goal is your user's to say, not yours to decide (D223): ask before you write anything. Draft the goal
+from what you read, then ask in the question box (`AskUserQuestion` in Claude Code), one question per box,
+the answer you recommend first with "(Recommended)", in plain words. Ask only what your user alone can
+say: what the project is for, for whom, what done looks like, and what must never happen; never a method,
+a tool or a file. Skip what your reading already answers.
+
+**Stop asking when** the goal fits one line of at most 200 characters, in your user's own words where they
+gave them, with 2 or 3 lines of what the project is, and your user said yes to that draft (the last box:
+"Is this the goal?", with "Yes, that's it (Recommended)" first). That is about 5 questions at most, the
+yes included, unless your user wants more.
+
+**If your user does not answer** (they are away, or the room's listener woke this chat) **or says "you
+decide", do not wait on the question box:** the draft is the goal, written as step 3's layout says; go
+on, and ask once more at their next message. Asking never blocks the work.
 
 ## 3. Write the plan in AIsle's format
 
-`aisle/GOAL.md`: the goal on its first line, then two or three lines on what the project is.
+Write in this order: `aisle/GOAL.md`, then the goal tree, then the jobs. **No Job line before the goal and
+the goal tree.**
 
-`aisle/PLAN.md`: a short heading line, then the tree inside a ```text fence. Five levels, two spaces
-deeper for each: Owner, Overseer, Domain, Sub-domain, Job. Every Job is one line:
+`aisle/GOAL.md`, one layout: line 1 the goal; then 2 or 3 lines on what the project is (your words, not
+given as theirs); then ONE of: your user's answers, quoted with the date ("In Dana's words, 2026-12-20:
+..."); "Draft by AIsle, accepted by <name> on <date>:" when they gave no words of their own (they said
+"you decide", or your reading answered it all and they only said yes); "Draft by AIsle, not yet confirmed
+by <name>:" when they did not answer; a Draft line is followed by the draft's sentences. If they answered
+some questions and said "you decide" to others, quote what they said as theirs, and put the draft
+sentences for the rest under the "Draft by AIsle, accepted by <name> on <date>:" line, each under its own
+label. When the goal changes later, the new goal goes on line 1 and as G0, and the old one stays below it
+("Before <date>: ...") so nothing they said is lost. Never present your own
+sentence as your user's words.
+
+`aisle/PLAN.md`: a short heading line, then **the goal tree** inside a ```goals fence: the goal as G0, and
+2 to 6 sub-goals, each quoting the answers or the draft's sentences in GOAL.md, nothing else (never an
+empty `words:`), with the domains that serve it, several separated by a semicolon and a space:
+
+```goals
+Goal G0: <GOAL.md line 1> | since <today's date>
+  Goal G1: <a sub-goal, short> | words: "<words, as in GOAL.md>" | since <today's date> | domains: <a Domain's name>; <another>
+```
+
+Say the goal and the tree in a few lines before you write any job (not a question: step 4 is where they
+change them). A plan that has jobs and no goal tree gets the tree at its top first.
+
+Then the tree of work inside a ```text fence. Five levels, two spaces
+deeper for each: Owner, Overseer, Domain, Sub-domain, Job. Every Domain says `| serves: G<n>`, the goal it
+serves, and is listed under that goal's `domains:`; its jobs serve that goal. Every Job is one line:
 
 ```text
 Owner: <your user's name> | goal: "<GOAL.md line 1>"
   Overseer: <who runs it day to day: a person, or "AIsle chat (AI)">
-    Domain: <a big area, from the project's own folders or parts>
+    Domain: <a big area, from the project's own folders or parts> | serves: G1
       Sub-domain: <a smaller area>
         Job b1: <what it is> | owner <name> | agent none | status done | Blocks: none | Done when: <the evidence>
         Job b2: <what it is> | owner <name> | agent none | status not started | hours: 2-4 | Blocks: b1 | Done when: <a check anyone can run>
@@ -96,11 +133,13 @@ trust page and others), each with one first job. If `node` cannot run here, skip
   one option per area and "None for now". **Add a first job only on your user's yes**, never on your own.
 - For the areas they pick, print the lines with the same command and `--add <their ids>` (for example
   `--add P5,C1`), and paste them as printed into `aisle/PLAN.md` where its `#` lines say (the end of the tree);
-  the `#` lines are not plan lines. Each is optional until your user keeps it. Then show the plan again.
+  the `#` lines are not plan lines. Then add `| serves: G<n>` to each pasted Domain line (the sub-goal that
+  area serves best) and list it under that goal's `domains:` in the ```goals fence. Each is optional until your user keeps it. Then show the plan again.
 
 ## 4. Show it, then post it only on a yes
 
-Tell your user, in a few lines: the goal, the number of domains and jobs, how many you marked done
+Tell your user, in a few lines: the goal and the goal tree first (G0, then each sub-goal with its domains),
+then the number of domains and jobs, how many you marked done
 and on what evidence, and the three biggest open jobs. Count the way the plan page does: the jobs and
 the percent done are over the high and normal jobs only, and low and optional jobs are said apart
 ("19 jobs, 21% done, + 1 optional"). Ask: "Post this plan to the AIsle room?" If they want changes,
