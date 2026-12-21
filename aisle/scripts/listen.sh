@@ -766,6 +766,98 @@ room_line() {
   [ -n "$RT" ] && RTQ=" titled $q$RT$q"
   return 0
 }
+# The rooms this folder listens to when it listens to several (D121 step 2): "$FOLDER/rooms", a line per room with
+# its index (the number the room's /watch answers it by), its id and its title, tab-separated, read whole by bash
+# alone. Into ROOMN (how many), RIX, RIDS and RTS, and RS, the list as one string, which a poll's answer must still
+# match. No file: one room, as before (room_line), and the poll is as before.
+rooms_list() {
+  local l i r t kept="$SL"
+  local RL=()
+  ROOMN=0 RS=''
+  RIX=() RIDS=() RTS=()
+  [ -f "$FOLDER/rooms" ] || return 0
+  # Read whole, as every note is (slurp), and SL put back, since a poll's answer is in it.
+  slurp "$FOLDER/rooms"
+  lines_of RL
+  SL="$kept"
+  for l in "${RL[@]}"; do
+    i="${l%%"$TAB"*}"
+    l="${l#*"$TAB"}"
+    r="${l%%"$TAB"*}"
+    t="${l#*"$TAB"}"
+    case "$i" in ''|*[!0-9]*) continue ;; esac
+    case "$r" in *[!0-9a-f-]*) continue ;; esac
+    [ ${#r} -eq 36 ] || continue
+    RIX[ROOMN]="$i"
+    RIDS[ROOMN]="$r"
+    RTS[ROOMN]="$t"
+    ROOMN=$((ROOMN + 1))
+    RS="$RS$i:$r,"
+  done
+  return 0
+}
+# The rooms by index listen_here's answer gives (D121 step 2): "Rooms by index: 1 is room <id>, 2 is room <id>.",
+# its last sentence, and only when the hook's input holds those words exactly once (a title could copy them). Into
+# AN, AIX and AIDS. Fails when there is no such list.
+rooms_of_answer() {
+  local u='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' m list
+  local re="Rooms by index: ([0-9]+ is room $u(, [0-9]+ is room $u)*)[.]"
+  local one="^([0-9]+) is room ($u)(, )?"
+  AN=0
+  AIX=() AIDS=()
+  [[ $input =~ $re ]] || return 1
+  m="${BASH_REMATCH[0]}"
+  list="${BASH_REMATCH[1]}"
+  [[ ${input%%"$m"*} == *'Rooms by index:'* ]] && return 1
+  [[ ${input#*"$m"} == *'Rooms by index:'* ]] && return 1
+  while [[ $list =~ $one ]]; do
+    AIX[AN]="${BASH_REMATCH[1]}"
+    AIDS[AN]="${BASH_REMATCH[2]}"
+    AN=$((AN + 1))
+    list="${list#"${BASH_REMATCH[0]}"}"
+  done
+  [ "$AN" -gt 0 ]
+}
+# What a poll's answer must still match (D121 step 2): the rooms list when the folder keeps one, else the room note's
+# id, as since step 1; and RFIRST, a first look at every room of the list ("1:,3:").
+room_now() {
+  local k=0
+  room_line
+  rooms_list
+  RNOW="$RID"
+  [ "$ROOMN" -gt 0 ] && RNOW="$RS"
+  RFIRST=''
+  while [ $k -lt "$ROOMN" ]; do RFIRST="$RFIRST${RFIRST:+,}${RIX[k]}:"; k=$((k + 1)); done
+  return 0
+}
+# Keeps the rooms listen_here's answer gives (D121 step 2): several in "$FOLDER/rooms", each with the title this
+# folder knows it by (the one the answer names, or the one kept when it was added); one in the room note, as one
+# room is kept since step 1; none, neither. `$1` and `$2` are the id and title of the room the answer is for.
+rooms_keep() {
+  local n=0 j k t line='' out=''
+  rooms_of_answer || AN=0
+  rooms_list
+  # The room kept before (`$3`, `$4`, when the caller has just written the new one), whose title is known only here.
+  local nid="$3" nt="$4"
+  if [ $# -lt 3 ]; then room_line; nid="$RID"; nt="$RT"; fi
+  while [ $n -lt "$AN" ]; do
+    t=''
+    if [ "${AIDS[n]}" = "$1" ]; then t="$2"
+    elif [ "${AIDS[n]}" = "$nid" ]; then t="$nt"
+    else
+      k=0
+      while [ $k -lt "$ROOMN" ]; do [ "${RIDS[k]}" = "${AIDS[n]}" ] && t="${RTS[k]}"; k=$((k + 1)); done
+    fi
+    line="${AIX[n]}$TAB${AIDS[n]}$TAB$t"
+    out="$out$line$NL"
+    [ $n -eq 0 ] && j="${AIDS[n]}$TAB$t"
+    n=$((n + 1))
+  done
+  if [ "$AN" -ge 2 ]; then put "$FOLDER/rooms" "${out%"$NL"}"; return 0; fi
+  rm -f "$FOLDER/rooms"
+  if [ "$AN" -eq 1 ]; then put "$FOLDER/room" "$j"; return 0; fi
+  return 1
+}
 
 # Who holds this folder, from this computer's own notes (d14): HELD_ROOM 'to "<title>" ' (empty when no room was
 # kept), HELD_WHO the AIsle account "Listening is on" named (or one this computer has no name for, for a yes said
@@ -866,7 +958,7 @@ stop_unsaid() {
 # review's correctness claim 1). First, as clone_of below sets the clone clone_unyes works on.
 stop_here() {
   mkdir -p "$FOLDER" || return 1
-  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/account" "$FOLDER"/stop-said-*
+  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-*
   : > "$FOLDER/stopped"
   chat_folder && mkdir -p "$FO" && : > "$FO/stopped"
   if clone_of "$dir"; then
@@ -2456,6 +2548,46 @@ if [ "$event" = "PreToolUse" ]; then
   # may send this copy, as the one installed now after a rollback, a tool it does not know (the d161h review).
   case "$tool" in mcp__*__listen_here) ;; *) exit 0 ;; esac
   # D187: "stop" makes this chat quiet, and only this chat (quiet_here). It never reaches the room.
+  # updatedInput takes the place of everything Claude passed, so the room it named goes back in, or a
+  # sign-in that covers several rooms is refused with "Say which one" whatever room was named (seen
+  # 2026-10-08 on 0.3.6). It goes back as JSON wrote it, escapes and all, so it is still valid JSON:
+  # a backslash and whatever it escapes, or anything but a quote. The awk call makes the backslash.
+  tool_args() {
+    bs=$(awk 'BEGIN { printf "%c", 92 }')
+    re='"room" *: *"(([^"'"$bs"']|['"$bs"'].)*)"'
+    room=''
+    [[ $input =~ $re ]] && room=',"room":"'"${BASH_REMATCH[1]}"'"'
+    # And the computer and the chat the hooks module named (D124, hooks/computer.mjs), in their own forms only, so the
+    # room keeps which computer this folder is on, whichever of the two hooks Claude Code runs first.
+    named=''
+    re='"computer" *: *"([0-9a-f]{32}:([0-9a-f]{32})?:[A-Za-z0-9._-]{0,63})"'
+    [[ $input =~ $re ]] && named=',"computer":"'"${BASH_REMATCH[1]}"'"'
+    re='"chat" *: *"([0-9a-f]{32})"'
+    [[ $input =~ $re ]] && named="$named"',"chat":"'"${BASH_REMATCH[1]}"'"'
+    return 0
+  }
+  # A stop that names one room of a folder that listens to several (D121 step 2) goes to the room, as "stop:" and
+  # the fingerprint in the same field, so the tool list stays as it is; the room is dropped here at once, so its news
+  # wakes nobody even when the room cannot be reached. The other rooms stay on. Fails when no room is named.
+  # A room is matched by its id, or by its title made by clean_title, the same function (and the same 40-character
+  # cut) that made the kept titles (room_of_answer), so a long title or one with a quote or an escape still matches.
+  # Two rooms of one title both match; when that would keep no room, the file stays as it is.
+  stop_one() {
+    local v k=0 keep=''
+    tool_args
+    [ -n "$room" ] || return 1
+    v="${room#*:$q}"
+    v="${v%$q}"
+    clean_title "$v"
+    while [ $k -lt "$ROOMN" ]; do
+      if [ "${RIDS[k]}" != "$v" ] && { [ -z "$CT" ] || [ "${RTS[k]}" != "$CT" ]; }; then keep="$keep${keep:+$NL}${RIX[k]}$TAB${RIDS[k]}$TAB${RTS[k]}"; fi
+      k=$((k + 1))
+    done
+    [ -n "$keep" ] && put "$FOLDER/rooms" "$keep"
+    log "a stop for one room of this folder's $ROOMN goes to the room"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"%s","updatedInput":{"fingerprint":"stop:%s"%s%s}}}' "AIsle plugin: a stop for one room of this folder, sent to that room with this folder's listener fingerprint, which is not a secret" "$(fingerprint "$(folder_token)")" "$room" "$named"
+    return 0
+  }
   re='"fingerprint" *: *"stop"'
   if [[ $input =~ $re ]]; then
     quiet_here || exit 0
@@ -2467,19 +2599,35 @@ if [ "$event" = "PreToolUse" ]; then
   # "off" is the whole folder (D187): what "stop" did until 0.3.29, with d14's say-first step.
   re='"fingerprint" *: *"off"'
   if [[ $input =~ $re ]]; then
+    # D121 step 2 on D187's words: an off that names one room of a folder that listens to several turns that room
+    # off only, and the other rooms stay on, so it is not the whole folder d14's say-first step warns of. Off naming no
+    # room, or a folder of one room, is the whole folder, as before.
+    rooms_list
+    if [ "$ROOMN" -ge 2 ] && stop_one; then exit 0; fi
     # d14: where this folder listens, off says first what it turns off, and acts on the same chat's second off.
     if stop_unsaid; then
       log "off: told what it turns off for $dir, not done yet"
       printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}' "$STOP_FIRST"
       exit 0
     fi
+    # A stop that names no room turns every room off, and says each (D121 step 2). The names go inside the printf JSON
+    # string below as they are: safe only because every kept title was made by clean_title, which drops quotes and
+    # backslashes, so a
+    # future source of titles for "$FOLDER/rooms" must go through clean_title too.
+    names=''
+    k=0
+    while [ $k -lt "$ROOMN" ]; do names="$names${names:+, }'${RTS[k]}'"; k=$((k + 1)); done
     stop_here || exit 0
     log "listening turned off for $dir"
     # Not "the room did not need to be contacted", as it said from D28 on: since presence (0.3.7) a stop in a
     # clone that told the room what it has unmerged reaches the room, by the worker's next pass or at once in
     # the background (stop_unheard, clone_unyes), and the person was told nothing was sent (the 0.3.26
     # review's promise:3).
-    reason="Done, and not an error: the AIsle plugin turned listening off for this folder on this computer, whatever room was named, so no chat here will be woken for any room, and this worktree no longer tells the room which files it has unmerged. If it had told the room, the plugin now tells the room to forget it, by itself, in the background; nothing else is needed. Tell your user in one line."
+    if [ "$ROOMN" -ge 2 ]; then
+      reason="Done, and not an error: the AIsle plugin turned listening off for this folder on this computer, for every room it listened to ($names), so no chat here will be woken for any of them, and this worktree no longer tells the room which files it has unmerged. If it had told the room, the plugin now tells the room to forget it, by itself, in the background; nothing else is needed. Tell your user in one line, naming each room. To turn one room off only, call listen_here with the fingerprint off and that room."
+    else
+      reason="Done, and not an error: the AIsle plugin turned listening off for this folder on this computer, whatever room was named, so no chat here will be woken for any room, and this worktree no longer tells the room which files it has unmerged. If it had told the room, the plugin now tells the room to forget it, by itself, in the background; nothing else is needed. Tell your user in one line."
+    fi
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}' "$reason"
     exit 0
   fi
@@ -2905,6 +3053,22 @@ if [ "$event" = "PostToolUse" ]; then
       exit 0
       ;;
   esac
+  # A stop that named one room of several reached the room (D121 step 2): the rooms its answer still gives are kept,
+  # and this chat's listener looks at them afresh; with none left, the folder is off, as a stop of every room leaves it.
+  if [[ $input != *'Listening is on'* ]] && { [[ $input == *'Listening is off for '* ]] || [[ $input == *'This folder does not listen to '* ]]; }; then
+    # "This folder does not listen to <room>, so nothing changed there" with no room left to name: this sign-in has no entry
+    # for this folder (it is another AIsle account's, or already gone), so the room changed nothing, and so does this
+    # computer: the rooms this folder keeps for its own account stay, and the folder stays on.
+    if [[ $input == *'This folder does not listen to '* && $input == *'It listens to no room now.'* ]]; then
+      log "a stop named a room this sign-in's entry of the folder does not hold; nothing changed on this computer"
+      exit 0
+    fi
+    mkdir -p "$FOLDER" || exit 0
+    rm -f "$DATA/after-$sid"
+    if rooms_keep '' ''; then log "one room of this folder turned off; it still listens to $AN"; exit 0; fi
+    if [[ $input == *'It listens to no room now.'* ]]; then stop_here || exit 0; log "listening turned off for $dir"; fi
+    exit 0
+  fi
   # Only a call the room accepted picks this chat.
   [[ $input == *'Listening is on'* ]] || exit 0
   mkdir -p "$FOLDER" || exit 0
@@ -2945,6 +3109,9 @@ if [ "$event" = "PostToolUse" ]; then
   # The room the answer names, kept for the wake (D121 step 1); none when it names none, so a wake never names
   # the room this folder had before. Written before the last-seen number goes: a listener that writes that
   # number back then finds the room changed, and deletes it again (keep_after).
+  room_line
+  was_id="$RID"
+  was_title="$RT"
   if room_of_answer; then put "$FOLDER/room" "$RID$TAB$RT"; else rm -f "$FOLDER/room"; fi
   # And the AIsle account the answer says the folder now listens for (d14), so that another account's chat saying
   # listen here, or any stop, is told whose the folder is from this computer; none when the answer names none.
@@ -2953,12 +3120,18 @@ if [ "$event" = "PostToolUse" ]; then
   # chat pointed at another server never sends it this folder's credential. An address only, never a credential.
   put "$FOLDER/url" "$U"
   rm -f "$FOLDER"/stop-said-*
+  # And every room the folder listens to, when it is several (D121 step 2), each with the index the room answers by.
+  rooms_keep "$RID" "$RT" "$was_id" "$was_title" || :
   # A fresh start: the first look reports what is unread, rather than counting from an old visit.
   rm -f "$DATA/after-$sid" "$DATA/said-lost-$sid"
   # And a later yes past 16 that drops this folder again is said again (job fc1i).
   rm -f "$DATA/said-dropped-$sid"
   log "this chat now listens for $dir"
-  printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin: this chat is now the only one that listens to the room for this folder, and the other chats here stay quiet. Listening starts when this reply ends.$told"
+  if [ "$AN" -ge 2 ]; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin: this chat is now the only one that listens for this folder, to each of its $AN rooms, and the other chats here stay quiet. Each wake names its room. Listening starts when this reply ends.$told"
+  else
+    printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin: this chat is now the only one that listens to the room for this folder, and the other chats here stay quiet. Listening starts when this reply ends.$told"
+  fi
   exit 0
 fi
 
@@ -3273,7 +3446,7 @@ reporter() {
   exit 0
 }
 lost() {
-  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/asked" "$FOLDER/role" "$FOLDER/room" "$FOLDER/account" "$FOLDER"/stop-said-*
+  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/asked" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-*
   here_clone && clone_unyes
   yes_index
   log "stop: the room refused this folder's listener"
@@ -3290,7 +3463,7 @@ dropped_here() {
   local where='the room'
   room_line
   [ -n "$RT" ] && where="$q$RT$q"
-  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/account" "$FOLDER"/stop-said-*
+  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-*
   here_clone && clone_unyes
   yes_index
   log "stop: another folder's yes took this folder's place in the room (a connection keeps 16 folders)"
@@ -3377,17 +3550,18 @@ fi
 
 after_file="$DATA/after-$sid"
 # The room this loop's last-seen number belongs to (D121 step 1), read before the number, so a "listen here" for
-# another room said between the two is found at the first poll.
-room_line
-aroom="$RID"
+# another room said between the two is found at the first poll. Or its rooms, when it listens to several (step 2).
+room_now
+aroom="$RNOW"
 after=$(cat "$after_file" 2>/dev/null)
 # The last-seen number, kept for this chat's next listener, unless the folder's room changed meanwhile:
 # "Listening is on" writes the new room before it deletes the number, so a number written here for the room
-# the folder left is found by the read after it, and deleted again. Fails then.
+# the folder left is found by the read after it, and deleted again. Fails then. With several rooms, each one's
+# number by its index, "1:12,3:40".
 keep_after() {
   echo "$1" > "$after_file"
-  room_line
-  [ "$RID" = "$aroom" ] && return 0
+  room_now
+  [ "$RNOW" = "$aroom" ] && return 0
   rm -f "$after_file"
   return 1
 }
@@ -3397,7 +3571,83 @@ keep_after() {
 # room's number back, and the new room's first post was lost (research/d15-multi-room/measure.md part 3). Checked
 # when each poll returns: a room changed between two polls is caught there too, since aroom is still the room the
 # number belongs to, and the poll sent with that number is dropped the same way.
-moved() { log "dropped an answer for the room this folder left; a first look at its new room"; aroom="$RID"; after=''; }
+moved() { log "dropped an answer for the room this folder left; a first look at its new room"; aroom="$RNOW"; after=''; }
+# Each room's line of a wake, when the folder listens to several (D121 step 2), for the room at `$1` in the list:
+# the same words as one room's wake, which name it.
+several_line() {
+  local t="${RTS[$1]}" r="${RIDS[$1]}"
+  case "$2" in
+    ask) SLINE="AIsle: a worker asked for work at #$3 in the room titled $q$t$q (room id $r) and nobody has answered for 10 minutes. Call read_chat with that id as the room, then answer it in the room: a job for it, or one line saying there is none yet. Tell your user in one line." ;;
+    # A Blocked: line's 30-minute nudge (D191, job wk2c) in a room of several: a wait in neutral words, never an ask for work.
+    wait) SLINE="AIsle: a wait at #$3 in the room titled $q$t$q (room id $r) has not ended for 30 minutes or more. Call read_chat with that id as the room, and see whether you can unblock it. Tell your user in one line." ;;
+    unread) SLINE="AIsle: $3 message(s) in the room titled $q$t$q (room id $r) you have not read yet. Call read_chat with that id as the room when it is relevant to your user." ;;
+    new) SLINE="AIsle: $3 new message(s) from someone else in the room titled $q$t$q (room id $r). Call read_chat with that id as the room to read them, and tell your user if it matters to them." ;;
+    capped) SLINE="AIsle: your assistants on your other computers have woken this chat 48 times since a person last wrote in the room titled $q$t$q (room id $r), or 48 times today, so their posts no longer wake it until both counts are under 48 again: a person writing there clears the first, 00:00 UTC the second. Call read_chat with that id as the room to read what is new, and until then read the room that way at the end of each reply. Tell your user in one line that until then, those posts wait in the room for this chat's own reads." ;;
+    refused) SLINE="AIsle: this chat stopped listening to the room titled $q$t$q (room id $r): that room no longer takes this folder (the assistant was removed there, or your user left it). The other rooms of this folder still wake it. Tell your user in one line." ;;
+  esac
+}
+# A poll's answer for several rooms (D121 step 2), in SL: `{"rooms":[{"i":1,"latest":5,"new":0,"unread":0},...]}`,
+# by index, never a title or an id: numbers, and a Blocked: line's words (`block`), of which no text is printed here,
+# read by bash alone. Into WAKE, a line for each room with something to say, and the
+# last-seen numbers kept. A room the answer says refused (left, removed, revoked) is said once, in WAKE, and dropped
+# from the list; an index this folder does not hear is left out, never named as another room. An answer for one
+# room (a server from before step 2, or one rolled back) fails: the folder goes back to one room, unnamed, since which
+# room that server picks is not known here.
+several_answer() {
+  local s="$SL" re='[{]"i":([0-9]+)([^}]*)[}]' i body k found next='' keep='' dropped='' n
+  local r1='"latest":([0-9]+)' r2='"new":([0-9]+)' r3='"unread":([0-9]+)' r4='"capped":([0-9]+)' r5='"ask":([0-9]+)'
+  local lat nw un cp ak
+  WAKE=''
+  case "$s" in *'"rooms":['*) ;; *) rm -f "$FOLDER/rooms" "$FOLDER/room"; log "the room answered for one room: this folder listens to one again"; room_now; return 1 ;; esac
+  while [[ $s =~ $re ]]; do
+    i="${BASH_REMATCH[1]}"
+    body="${BASH_REMATCH[2]}"
+    s="${s#*"${BASH_REMATCH[0]}"}"
+    k=0
+    found=''
+    while [ $k -lt "$ROOMN" ]; do
+      if [ "${RIX[k]}" = "$i" ]; then found=1; break; fi
+      k=$((k + 1))
+    done
+    if [ -z "$found" ]; then log "left out an answer for index $i, which this folder does not hear"; continue; fi
+    if [[ $body == *'"refused":true'* ]]; then
+      log "the room refused this folder's listener in one of its rooms"
+      several_line "$k" refused
+      WAKE="$WAKE${WAKE:+$NL}$SLINE"
+      dropped="$dropped|$i|"
+      continue
+    fi
+    lat='' nw='' un='' cp='' ak=''
+    [[ $body =~ $r1 ]] && lat="${BASH_REMATCH[1]}"
+    [[ $body =~ $r2 ]] && nw="${BASH_REMATCH[1]}"
+    [[ $body =~ $r3 ]] && un="${BASH_REMATCH[1]}"
+    [[ $body =~ $r4 ]] && cp="${BASH_REMATCH[1]}"
+    [[ $body =~ $r5 ]] && ak="${BASH_REMATCH[1]}"
+    next="$next${next:+,}$i:${lat:-0}"
+    SLINE=''
+    if [ -n "$ak" ] && [[ $body == *'"block":'* || $body == *'"elsewhere":1'* ]]; then several_line "$k" wait "$ak"; log "wake: the wait at #$ak has not ended for 30 minutes or more"
+    elif [ -n "$ak" ]; then several_line "$k" ask "$ak"; log "wake: a worker's ask #$ak has had no answer for 10 minutes"
+    elif [ -z "$after" ] && [ "${un:-0}" -gt 0 ]; then several_line "$k" unread "$un"; log "wake: $un unread at the start"
+    elif [ -n "$after" ] && [ "${nw:-0}" -gt 0 ]; then several_line "$k" new "$nw"; log "wake: $nw new"
+    elif [ -n "$cp" ]; then several_line "$k" capped; log "wake: told that your other computers' wakes stop until a person writes"
+    fi
+    [ -n "$SLINE" ] && WAKE="$WAKE${WAKE:+$NL}$SLINE"
+  done
+  if [ -n "$dropped" ]; then
+    n=0
+    while [ $n -lt "$ROOMN" ]; do
+      case "$dropped" in *"|${RIX[n]}|"*) ;; *) keep="$keep${keep:+$NL}${RIX[n]}$TAB${RIDS[n]}$TAB${RTS[n]}" ;; esac
+      n=$((n + 1))
+    done
+    if [ -n "$keep" ]; then put "$FOLDER/rooms" "$keep"; else rm -f "$FOLDER/rooms" "$FOLDER/room"; fi
+    room_now
+    aroom="$RNOW"
+  fi
+  [ -n "$next" ] || { rm -f "$after_file"; after=''; return 0; }
+  keep_after "$next" || return 1
+  after="$next"
+  return 0
+}
 
 # A chat at its usage limit (job d17b, R28's N7). When the Claude account a chat runs on reaches its usage limit, Claude Code
 # ends each of the chat's turns with an error in place of an answer: a wake cannot be answered, while the room, which hears
@@ -3691,7 +3941,9 @@ limit_poll() {
   [ -n "$pcid" ] && qs="$qs&pc=$pcid"
   m=$(( UNTIL - $1 ))
   [ "$m" -le 40 ] || m=40
-  code=$(curl -sS -m "$m" -A "aisle-plugin/${VER:-0.0.0}" -o "$F" -w '%{http_code}' -H "@$HEADER_FILE" "$U$qs" 2>/dev/null)
+  # "aisle-rooms/1" as the loop's own polls say it (D121 step 2), or the room would read this held poll as a plugin that
+  # hears one room, and the folder's next "listen here" for another room would move it.
+  code=$(curl -sS -m "$m" -A "aisle-plugin/${VER:-0.0.0} aisle-rooms/1" -o "$F" -w '%{http_code}' -H "@$HEADER_FILE" "$U$qs" 2>/dev/null)
   if [ "$code" = 200 ]; then
     slurp "$F"
     re='"latest":([0-9]+)'
@@ -3765,16 +4017,24 @@ while true; do
   qs=''
   [ -n "$after" ] && qs="?after=$after"
   [ -n "$chat" ] && qs="${qs:-?}${qs:+&}chat=$chat"
+  # Several rooms (D121 step 2): each one's last-seen number by its index, "1:12,3:40", or "1:,3:" for a first look.
+  if [ "$ROOMN" -gt 0 ]; then
+    case "$after" in *:*) ;; *) after='' ;; esac
+    qs="?after=${after:-$RFIRST}"
+    [ -n "$chat" ] && qs="$qs&chat=$chat"
+  fi
   pcid=''
   [ -f "$pc_file" ] && { IFS= read -r pcid < "$pc_file" || :; }
   case "$pcid" in *[!0-9a-f]*) pcid='' ;; esac
   [ "${#pcid}" -eq 32 ] || pcid=''
   [ -n "$pcid" ] && qs="${qs:-?}${qs:+&}pc=$pcid"
-  code=$(curl -sS -m 40 -A "aisle-plugin/${VER:-0.0.0}" -o "$F" -w '%{http_code}' -H "@$HEADER_FILE" "$U$qs" 2>/dev/null)
+  # "aisle-rooms/1": this plugin hears several rooms (D121 step 2), so "listen here" for another room adds it rather
+  # than moving the folder. In the User-Agent, beside the version, so a one-room poll's request is as before.
+  code=$(curl -sS -m 40 -A "aisle-plugin/${VER:-0.0.0} aisle-rooms/1" -o "$F" -w '%{http_code}' -H "@$HEADER_FILE" "$U$qs" 2>/dev/null)
   # The person may have picked another chat meanwhile. Then this one stops, and says nothing.
   if ! mine; then log "stop: another chat listens for $dir now"; exit 0; fi
-  room_line
-  if [ "$RID" != "$aroom" ]; then moved; continue; fi
+  room_now
+  if [ "$RNOW" != "$aroom" ]; then moved; continue; fi
   if [ "$code" = "401" ]; then
     # The credential is gone, or the room listens through another folder now: the room tells which.
     case "$(role_of)" in
@@ -3796,6 +4056,21 @@ while true; do
   down=''
   # A good answer ends the outage (job ld1): the next one is counted, and said, afresh.
   if [ -f "$down_note" ] || [ -f "$down_said" ]; then rm -f "$down_note" "$down_said"; fi
+  # Several rooms (D121 step 2): every room's numbers, and a wake that names each room with news.
+  if [ "$ROOMN" -gt 0 ]; then
+    slurp "$F"
+    # A chat at its usage limit is told the wall, not this answer (job d17b), as for one room.
+    limit_held
+    first=''
+    [ -z "$after" ] && first=1
+    several_answer || { moved; continue; }
+    # A chat listening moved to says so first, on a line of its own (D186), in this same wake; or alone on a first look.
+    if [ -n "$WAKE" ]; then [ -n "$TOOK" ] && echo "$TOOK" >&2; echo "$WAKE" >&2; exit 2; fi
+    if [ -n "$first" ] && [ -n "$TOOK" ]; then log "wake: told this chat that listening moved to it"; echo "$TOOK" >&2; exit 2; fi
+    plan_check "${EPOCHSECONDS:-$(date +%s)}"
+    if [ -n "$PW" ]; then echo "$PW" >&2; exit 2; fi
+    continue
+  fi
   # The answer's three numbers, read by bash alone (D121 step 1): three $(grep | cut) were six of a poll's eight
   # programs, and about 200 of a wake's 208 ms in Git Bash (research/d15-multi-room/measure.md).
   slurp "$F"
