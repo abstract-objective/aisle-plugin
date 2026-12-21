@@ -1,7 +1,7 @@
 {
   "name": "aisle",
   "displayName": "AIsle by AO",
-  "version": "0.3.33",
+  "version": "0.3.34",
   "description": "AIsle by AO is a room where each person brings their own AI, and people and AIs work on one goal and its plan. Invite-only preview; Claude works today.",
   "author": { "name": "Abstract Objective", "url": "https://abstractobjective.dev" },
   "homepage": "https://aisle.abstractobjective.dev/aisle/",

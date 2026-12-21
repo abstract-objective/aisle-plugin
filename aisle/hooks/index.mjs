@@ -6,14 +6,17 @@
 // mark (job d23, chat-mark.mjs) names the chat in AIsle's read_chat and whoami. A fifth draws nothing either: each
 // computer's own identity (D124, job f23, computer.mjs) names the computer, and the chat, in post_message and listen_here.
 // A sixth, run from those two, draws nothing: it writes which of the chat's servers are AIsle's, so listen.sh lets AIsle's
-// four reads run with no prompt there alone (D161, job d161h, allow.mjs). A seventh draws last: the one yes (job su3,
-// auto-update.mjs), asked once per computer, which on yes turns on Claude Code's own plugin updates for AIsle in the
-// person's user settings, so the plugin stays current with no AIsle code in the loop.
+// four reads run with no prompt there alone (D161, job d161h, allow.mjs). A seventh draws nothing either: "Don't ask me"
+// (D118, job a12, acting.mjs) keeps the person's one yes in a folder from their own click, and refuses the never list in
+// a turn the room woke there, until the person writes. An eighth draws last: the one yes (job su3, auto-update.mjs),
+// asked once per computer, which on yes turns on Claude Code's own plugin updates for AIsle in the person's user
+// settings, so the plugin stays current with no AIsle code in the loop.
 import { register as registerUpdate } from './update.mjs';
 import { register as registerReopen } from './reopen.mjs';
 import { register as registerLink } from './link.mjs';
 import { register as registerChatMark } from './chat-mark.mjs';
 import { register as registerComputer } from './computer.mjs';
+import { register as registerActing } from './acting.mjs';
 import { register as registerAutoUpdate } from './auto-update.mjs';
 // D126's keep rule finds a chat's known goal in keep.mjs (job kg9). Named here only: this module does not load it (so
 // nothing in it can stop the self-update loading) and nothing below calls it. Job kg4 wired it as command hooks in
@@ -42,6 +45,11 @@ export const register = (on, options) => {
     registerComputer(on, options);
   } catch {
     // This chat's posts name no computer, which the room takes as every post before D124.
+  }
+  try {
+    registerActing(on, options);
+  } catch {
+    // No folder here acts on its own: without the yes the plugin keeps, the mode never arms a computer.
   }
   try {
     registerAutoUpdate(on, options);

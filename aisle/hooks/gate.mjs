@@ -12,10 +12,11 @@
 // does nothing in a chat with no .aisle-job (D113).
 //
 // Wired by job cl4: hooks.json runs this file's runner (section 12) on SessionStart, SubagentStart, SubagentStop,
-// PreToolUse and Stop, and only in a folder that holds an .aisle-job; nothing imports the file. It serves gate() and
-// startContext(). editLine() and resumeNote() wait: their carrier, additionalContext on PreToolUse and PostToolUse, is
-// not among the facts job cl1 measured (research/R30-core-loop/hooks-measured.md). Job cl6's foreman calls
-// foremanStart() and foremanTick().
+// PreToolUse and Stop, and only in a folder that holds an .aisle-job; nothing imports the file for its rules. It serves
+// gate() and startContext(). editLine() and resumeNote() wait: their carrier, additionalContext on PreToolUse and
+// PostToolUse, is not among the facts job cl1 measured (research/R30-core-loop/hooks-measured.md). Job cl6's foreman
+// calls foremanStart() and foremanTick(). "Don't ask me" (D118, job a12) keeps copies of its shell reader and secret
+// checks in acting-shell.mjs, pinned here by test/acting-shell.test.mjs: the hooks module may not load this file.
 //
 // Above section 12 it imports nothing. The plugin ships alone, from its own repository, so it cannot reach engine/, and
 // node:path's resolve reads the process's folder. What it needs from engine/aisle/chain.mjs (the job file) and
@@ -110,6 +111,15 @@ export function secretFileKind(p) {
   // The repo's .gitignore: the AIsle key "is in ~/.claude.json"; Claude Code keeps its own sign-in in .credentials.json.
   if (/^\.claude\.json$/i.test(base)) return 'Claude Code\'s settings, which hold the AIsle key';
   if (/^\.credentials\.json$/i.test(base)) return 'Claude Code\'s sign-in';
+  // Where git, npm, the AWS, GitHub, Docker and Google Cloud command lines keep a person's sign-in (the a12 reader).
+  if (/^\.git-credentials$/i.test(base)) return 'git\'s saved sign-in';
+  if (/^[._]netrc$/i.test(base)) return 'a .netrc file, which holds sign-ins';
+  if (/^\.npmrc$/i.test(base)) return 'an .npmrc file, which may hold a registry token';
+  const path = String(p).replace(/\\/g, '/');
+  if (/(^|\/)\.aws\/credentials$/i.test(path)) return 'the AWS sign-in';
+  if (/(^|\/)gh\/hosts\.yml$/i.test(path)) return 'the GitHub command line\'s sign-in';
+  if (/(^|\/)\.docker\/config\.json$/i.test(path)) return 'Docker\'s sign-in';
+  if (/^application_default_credentials\.json$/i.test(base) || /(^|\/)gcloud\/(credentials\.db|access_tokens\.db|legacy_credentials)(\/|$)/i.test(path)) return 'the Google Cloud sign-in';
   return '';
 }
 
@@ -370,10 +380,11 @@ export function shellCommands(command, { powershell = false } = {}, depth = 0) {
     if (c === "'" || c === '"') { q = c; inWord = true; continue; }
     if (c === esc && i + 1 < s.length) { if (s[i + 1] === '\n') { i++; continue; } w += s[++i]; inWord = true; continue; }
     if (c === '$' && s[i + 1] === '(') { endCmd(); i++; continue; }
-    if (c === '\n' && pending.length) { endCmd(); for (const h of pending) i = heredocEnd(s, i + 1, h); pending = []; continue; }
+    if (c === '\n' && pending.length) { endCmd(); for (const h of pending) { const from = i + 1; i = heredocEnd(s, from, h); if (h.shell) inner.push(s.slice(from, i)); } pending = []; continue; }
     if (!powershell && c === '<' && s[i + 1] === '<') {
       const h = heredocWord(s, i);
-      if (h) { endWord(); pending.push(h); i = h.end - 1; continue; }
+      // A heredoc fed to a shell ("bash <<'EOF'") is a script: its body is read as commands, not data.
+      if (h) { endWord(); h.shell = SHELLS.has(progName(unwrap(words)[0])); pending.push(h); i = h.end - 1; continue; }
       if (s[i + 2] === '<') { endWord(); redir = 'fd'; i += 2; continue; }
     }
     if (c === '>' || c === '<' || (c === '&' && s[i + 1] === '>')) {
@@ -450,16 +461,16 @@ function unwrap(words) {
 }
 
 /** git's words → { sub, args, before }, past -C <dir>, -c <k=v> and the other options before the subcommand (before). */
-function gitSub(words) {
+export function gitSub(words) {
   let i = 1;
   while (i < words.length && words[i].startsWith('-')) i += /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)$/.test(words[i]) ? 2 : 1;
   return { sub: (words[i] || '').toLowerCase(), args: words.slice(i + 1), before: words.slice(1, i) };
 }
 /** The words that are not options. */
-const positional = (args) => args.filter((a) => !a.startsWith('-'));
+export const positional = (args) => args.filter((a) => !a.startsWith('-'));
 
 /** Each command with the folder it runs in, following a "cd <dir>" (pushd, Set-Location) earlier in the line (review R5). */
-function withCwd(cmds, ctx) {
+export function withCwd(cmds, ctx) {
   let cwd = ctx.event.cwd || rootOf(ctx);
   return cmds.map((w) => {
     const here = cwd;
@@ -798,7 +809,7 @@ function newWorkIn(cmds, ctx) {
 }
 
 /** The first push, deploy, publish or global install in a command → { what, step } or null. */
-function pushIn(cmds) {
+export function pushIn(cmds) {
   for (const w of cmds) {
     const prog = progName(w[0]);
     const rest = w.slice(1);
@@ -837,7 +848,7 @@ const globAsFile = (glob) => String(glob).replace(/^(\*\*\/|\*\/)+/, '').replace
  * the pattern of grep, rg, findstr or Select-String, not jq's filter, nothing of ls, test, echo or git check-ignore,
  * ls-files and status (they name a file without reading it). A search's glob is read as the file it would match.
  */
-function readWords(w) {
+export function readWords(w) {
   const prog = progName(w[0]);
   const rest = w.slice(1);
   const git = prog === 'git' ? gitSub(w) : null;
@@ -876,18 +887,48 @@ function readWords(w) {
   return [...w, ...w.in];
 }
 
+/** An .npmrc by its file name. */
+export const NPMRC = /^\.npmrc$/i;
+/** An .npmrc line that holds a sign-in: _authToken, _auth or _password, alone or after a //<host>/: scope, or any //<host>/:_ key. */
+export const NPMRC_TOKEN = /^\s*(\/\/[^\s=]*:)?_(authtoken|auth|password)\s*=|^\s*\/\/[^\s=]*:_/i;
+
+/** Such a line whose whole value is an environment reference, ${NAME} (npm's own form for CI): it holds no credential. */
+export const NPMRC_ENV = /=\s*\$\{[A-Za-z_][A-Za-z0-9_]*\}\s*$/;
+
+/** An .npmrc named as a word of a command's text: after a blank, =, :, a quote, a slash or a shell mark, and ending there. */
+export const NPMRC_WORD = /(^|[\s=:'"`\/\\<>|;&(])\.npmrc(?=$|[\s'"`;&|)<>])/i;
+
+/**
+ * Whether a command line that runs git names an .npmrc anywhere in its text: a pathspec, an option or its file
+ * (-F, --template, --pathspec-from-file), a -c value (commit.template, include.path), an environment assignment
+ * (GIT_CONFIG_VALUE_0=~/.npmrc, which the shell reader drops) or a redirect. Git may read the file there and print it,
+ * so the whole command is refused, as before a12-fix2: no spelling of it is skipped (two skips each left a bypass). An
+ * .npmrc that git stages without naming it (add -A, add ., commit -a) is judged by its diff's lines (diffSecretHits).
+ */
+export function gitNamesNpmrc(command, cmds) {
+  return NPMRC_WORD.test(String(command ?? '')) && cmds.some((w) => progName(w[0]) === 'git');
+}
+
 /**
  * A staged diff (`git diff --cached`) → how many secrets it adds, by what the plugin can see without engine/: a file
  * added or changed whose name is a secret, and an added line holding an AIsle key in its minted shape. Weaker than
  * engine/aisle/secrets.mjs, which the overseer runs before it merges (closed there); a count for the secrets rule's
- * state.scan when the project has no scan of its own (cl4a/wishes.md 2).
+ * state.scan when the project has no scan of its own (cl4a/wishes.md 2). An .npmrc counts by its added lines, not its
+ * name: a project's often sets only registry= or engine-strict=, and one line in a token form (NPMRC_TOKEN) is a secret,
+ * unless its value is only an environment reference (NPMRC_ENV).
  */
 export function diffSecretHits(diff) {
   let hits = 0;
+  let npmrc = false;
   for (const line of String(diff ?? '').split(/\r?\n/)) {
+    if (line.startsWith('diff --git ')) { npmrc = false; continue; }
     const file = /^\+\+\+ b\/(.+)$/.exec(line);
-    if (file) { if (secretFileKind(file[1].trim())) hits++; continue; }
-    if (line.startsWith('+') && !line.startsWith('+++') && KEY_SHAPE.test(line)) hits++;
+    if (file) {
+      npmrc = NPMRC.test(file[1].trim().split('/').pop());
+      if (!npmrc && secretFileKind(file[1].trim())) hits++;
+      continue;
+    }
+    if (line.startsWith('+') && !line.startsWith('+++') && (KEY_SHAPE.test(line) || (npmrc && NPMRC_TOKEN.test(line.slice(1)) && !NPMRC_ENV.test(line.slice(1))))) hits++;
   }
   return hits;
 }
@@ -1035,7 +1076,7 @@ export const RULES = Object.freeze([
     },
   },
   {
-    key: 'secrets', name: 'secrets', gateName: 'secrets', line: 20, read: 'text', value: 'no read of .env, key files, .claude.json or .credentials.json; no aisle_, watch_ or inv_ key in a command; no commit with one',
+    key: 'secrets', name: 'secrets', gateName: 'secrets', line: 20, read: 'text', value: 'no read of .env, key files, .claude.json, .credentials.json, .git-credentials, .netrc, .npmrc or the AWS, GitHub, Docker and Google Cloud sign-ins; no aisle_, watch_ or inv_ key in a command; no commit with one (an .npmrc named in a git command is refused; one staged by -A or -a counts only when an added line carries a token)',
     event: 'PreToolUse', tools: ['Read', 'Grep', 'Bash', 'PowerShell'], mode: 'open', waits: '',
     check: ({ event, state, say }) => {
       const step = 'work without it; if the job needs the value, write "Need: <job> <what> <why>" in RESUME.md';
@@ -1051,6 +1092,8 @@ export const RULES = Object.freeze([
       const command = String(event.tool_input?.command ?? '');
       if (KEY_SHAPE.test(command)) return say('the command holds an AIsle key', 'no key in a command', 'take the key out of the command; the program reads it from where it is kept');
       const cmds = shellCommands(command, { powershell: event.tool_name === 'PowerShell' });
+      // An .npmrc named anywhere in a git command, an environment assignment included (gitNamesNpmrc).
+      if (gitNamesNpmrc(command, cmds)) return say(`the command names .npmrc, ${secretFileKind('.npmrc')}`, 'no read of a secret', step);
       for (const w of cmds) {
         for (const word of readWords(w)) {
           for (const part of word.split('=')) {

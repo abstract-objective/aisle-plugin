@@ -130,7 +130,8 @@ It names each area a software project needs now that has no job (the website, do
 trust page and others), each with one first job. If `node` cannot run here, skip this step and say so.
 
 - In step 4, say the missing areas in one line, and ask once, in the question box, which first jobs to add,
-  one option per area and "None for now". **Add a first job only on your user's yes**, never on your own.
+  one option per area and "None for now" (under `Acting: on`, the line only: see "Acting on its own" below).
+  **Add a first job only on your user's yes**, never on your own.
 - For the areas they pick, print the lines with the same command and `--add <their ids>` (for example
   `--add P5,C1`), and paste them as printed into `aisle/PLAN.md` where its `#` lines say (the end of the tree);
   the `#` lines are not plan lines. Then add `| serves: G<n>` to each pasted Domain line (the sub-goal that
@@ -169,3 +170,17 @@ On a yes:
 
 Then commit `aisle/` in the project if your user wants it kept in git; ask once, in the question box,
 with "Commit it (Recommended)": the team's clones find the room only once `aisle/ROOM` is pushed.
+
+## Acting on its own (`Acting: on`, D118)
+
+When `whoami` gives the room `Acting: on`, the AIsle plugin's check line says this folder acts on its own for
+that room, your user owns the room, and its `People here:` line names your user alone: post the plan and commit
+`aisle/` without the two questions above, and tell your user in one line what you posted and committed, how to
+undo it (say no: the commit is reverted and an "Undone:" line goes to the room), and that the team's clones find
+the room once `aisle/ROOM` is pushed. Push nothing. With anyone else in the room, ask both, as above. Under
+`Acting: on`, in any room, the gap check's question (3b) is not asked: name the missing areas to your user in one
+line (the same line as the post and the commit, where there is one), and add their first jobs only when your user
+says which. Any job you
+wrote from an issue or another person's text waits for your user's look: once the plan is committed, run the plan
+look of the aisle skill (`../aisle/plan-look.sh` from this skill's base directory) with `--hold` and those ids,
+`bash "<that file>" --dir "<the project's folder>" --hold b7,b9`.

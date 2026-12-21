@@ -330,13 +330,72 @@ manifest="$SL"
 re='"version" *: *"([^"]*)"'
 [[ $manifest =~ $re ]] && VER="${BASH_REMATCH[1]}"
 
+# A wake in a folder that acts on its own (D118, job a12): this chat is woken until its person writes, and the
+# plugin's hooks module refuses the never list till then (hooks/acting.mjs). Every exit 2 of this script is a wake.
+woke_mark() { [ -f "$FOLDER/aisle-acts" ] && put "$DATA/aisle-woke-$sid" "woke $(( ${EPOCHSECONDS:-$(date +%s)} * 1000 ))"; return 0; }
+# The folder's yes to act (D118), read here, before the PreToolUse part, since a stop clears it there (stop_one): as
+# first written these were defined after it, so a stop of one room of several ran "acts_here: command not found" and
+# kept the yes (the a12 reader's F3, round 5).
+# The room this folder acts for, or nothing.
+acts_here() { ACTS_AT=''; [ -f "$FOLDER/aisle-acts" ] && { IFS= read -r ACTS_AT < "$FOLDER/aisle-acts" || :; }; ACTS_AT="${ACTS_AT//[!0-9a-f-]/}"; [ ${#ACTS_AT} -eq 36 ] || ACTS_AT=''; [ -n "$ACTS_AT" ]; }
+# The rooms this folder was asked about acting for, one id a line, oldest first, at most 8 (the a12 reader's F1: every
+# room asked, not only the last), into ACTS_ASKED_IDS, and ACTS_ASKED, the same ids each between bars.
+acts_asked_list() {
+  local l='' keep="$SL"
+  local -a AL=()
+  ACTS_ASKED='' ACTS_ASKED_IDS=()
+  [ -f "$FOLDER/aisle-acts-asked" ] || return 0
+  # Read whole, as every note is (slurp), and SL put back: no line loop over a note (test/plugin.test.mjs).
+  slurp "$FOLDER/aisle-acts-asked"
+  lines_of AL
+  SL="$keep"
+  for l in "${AL[@]}"; do
+    l="${l//[!0-9a-f-]/}"
+    [ ${#l} -eq 36 ] || continue
+    [[ $ACTS_ASKED == *"|$l|"* ]] && continue
+    ACTS_ASKED_IDS+=("$l")
+    ACTS_ASKED="$ACTS_ASKED|$l|"
+  done
+  return 0
+}
+# Was this folder asked about acting for room $1 already? Once per folder and room, whatever the answer.
+acts_asked() { acts_asked_list; [[ $ACTS_ASKED == *"|$1|"* ]]; }
+# The rooms an Acting line may arm this folder for (the a12 reader's F2), into ACTS_WANT, each id between bars, or
+# empty for any room: a folder that listens to several rooms, the ids of its rooms file; else its room note's, then
+# the project's aisle/ROOM.
+acts_want() {
+  local w='' k=0
+  ACTS_WANT=''
+  rooms_list
+  if [ "$ROOMN" -gt 0 ]; then
+    while [ $k -lt "$ROOMN" ]; do ACTS_WANT="$ACTS_WANT|${RIDS[k]}|"; k=$((k + 1)); done
+    return 0
+  fi
+  room_line; w="$RID"
+  if [ -z "$w" ] && [ -f "$dir/aisle/ROOM" ]; then
+    IFS= read -r w < "$dir/aisle/ROOM" || :
+    w="${w//[!0-9a-f-]/}"; [ ${#w} -eq 36 ] || w=''
+  fi
+  [ -n "$w" ] && ACTS_WANT="|$w|"
+  return 0
+}
+# A stop or the room dropped rooms of this folder: when the room it acts for is not among the rooms still kept ($1),
+# its yes to act and the rooms asked are cleared, and the log says why ($2). "A stop clears both", on every path.
+acts_unkept() {
+  if acts_here && [[ $1 != *"$ACTS_AT"* ]]; then
+    rm -f "$FOLDER/aisle-acts" "$FOLDER/aisle-acts-asked"
+    log "this folder no longer acts on its own for room $ACTS_AT: $2"
+  fi
+  return 0
+}
+
 # Say something to Claude, but only the first time this session.
 say_once() {
   local marker="$DATA/said-$1-$sid"
   if [ -f "$marker" ]; then log "quiet: $1 already said this session"; exit 0; fi
   touch "$marker"
   echo "$2" >&2
-  exit 2
+  woke_mark; exit 2
 }
 
 # The day this folder was asked whether to listen (D38), as YYYY-MM-DD, into AD, from its asked note (job dh3); fails
@@ -958,7 +1017,7 @@ stop_unsaid() {
 # review's correctness claim 1). First, as clone_of below sets the clone clone_unyes works on.
 stop_here() {
   mkdir -p "$FOLDER" || return 1
-  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-*
+  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-* "$FOLDER/aisle-acts" "$FOLDER/aisle-acts-asked"
   : > "$FOLDER/stopped"
   chat_folder && mkdir -p "$FO" && : > "$FO/stopped"
   if clone_of "$dir"; then
@@ -2584,15 +2643,26 @@ if [ "$event" = "PreToolUse" ]; then
       k=$((k + 1))
     done
     [ -n "$keep" ] && put "$FOLDER/rooms" "$keep"
+    # D118 (job a12): the folder's yes to act was for one room; turning that room off here clears it. A stop that would
+    # keep no room keeps the rooms file as it was, and still clears the yes, the safe side; the log says which.
+    if [ -n "$keep" ]; then acts_unkept "$keep" "its room was turned off here"
+    else acts_unkept '' "a stop here named every room this folder listens to, so its rooms are kept as they were and only its yes to act is cleared"; fi
     log "a stop for one room of this folder's $ROOMN goes to the room"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"%s","updatedInput":{"fingerprint":"stop:%s"%s%s}}}' "AIsle plugin: a stop for one room of this folder, sent to that room with this folder's listener fingerprint, which is not a secret" "$(fingerprint "$(folder_token)")" "$room" "$named"
     return 0
   }
   re='"fingerprint" *: *"stop"'
   if [[ $input =~ $re ]]; then
+    # D118 (job a12): a stop in this folder, even of this chat alone (D187), takes back the folder's yes to act on its
+    # own, the safer reading of "stop listening here"; the person says yes again in the plugin's question to act here.
+    # Only a folder that acts forgets the rooms asked: the question's own 'No' is a stop, and it must stay asked once
+    # (the a12 reader's F1, round 5: as first written every 'No' cleared the record, so the next call asked again).
+    ACTS_CLEARED=''
+    if acts_here; then ACTS_CLEARED='; its yes to act on its own (D118) is cleared, so the plugin asks again before this folder acts on its own'; fi
+    acts_unkept '' "a stop in this folder takes its yes to act back"
     quiet_here || exit 0
     log "stop: $sid is quiet in $dir. $QUIET_WHERE"
-    reason="Done, and not an error: the AIsle plugin made only this chat quiet: the room no longer wakes it, and it never takes this folder's listening again, unless your user says listen here in it. $QUIET_WHERE The folder's yes, and what its clone tells the room (which files have unmerged changes), are as they were. If your user meant the whole folder on this computer, call listen_here with the fingerprint off. Tell your user in one line."
+    reason="Done, and not an error: the AIsle plugin made only this chat quiet: the room no longer wakes it, and it never takes this folder's listening again, unless your user says listen here in it. $QUIET_WHERE The folder's yes to listen, and what its clone tells the room (which files have unmerged changes), are as they were$ACTS_CLEARED. If your user meant the whole folder on this computer, call listen_here with the fingerprint off. Tell your user in one line."
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}' "$reason"
     exit 0
   fi
@@ -2974,10 +3044,129 @@ bring_offer() {
   rid="${rid//[!A-Za-z0-9_-]/}"
   if [ -n "$rid" ] && [[ $input != *"Map: none yet (room id $rid)"* ]]; then return 0; fi
   put "$FOLDER/bring-offered" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 0
+  # D118: a folder that acts on its own for this room brings the project in without the question (bringing it in is
+  # on the mode's allowed list, in a room the person owns, and only the owner's assistant is shown Map: none yet).
+  if acts_here && [[ $input == *"Map: none yet (room id $ACTS_AT)"* ]]; then
+    log "bring-project told to go ahead once for $dir, since the folder acts on its own for room $ACTS_AT"
+    offer=" This room has no map yet (whoami's Map: line), this folder holds a project, and this folder acts on its own for that room (D118). So do not ask: bring the project in now with the bring-project skill, for room $ACTS_AT; its section on acting on its own says when it posts and commits without asking. This is said once in this folder, ever."
+    return 0
+  fi
   log "offered bring-project once for $dir"
   offer=" This room has no map yet (whoami's Map: line), and this folder holds a project. Ask your user once, now, in your app's question box (in Claude Code, AskUserQuestion; plain text only if there is none): 'Bring this project into AIsle as the room's map?', with 'Bring it in (Recommended)', because the bring-project skill writes the plan from what the project already is and asks again before it posts it, and 'No'. On a yes, follow the bring-project skill for that room. This is asked once in this folder, ever."
 }
 # bring offer: end
+
+# "Don't ask me" (D118, job a12). The room page's switch reaches every assistant as its Acting line, keyed by room id;
+# acting on a computer also needs the person's one yes in that folder, which this plugin keeps from their own click:
+# hooks/acting.mjs writes $DATA/aisle-act-yes-<session> from the answer the app collected (never from answers the model
+# sent), with the room ids its question named, and acts_take moves it into $FOLDER/aisle-acts within 15 minutes, for a
+# room the yes named that this plugin asked this folder about ($FOLDER/aisle-acts-asked, every room asked) and that
+# the folder still hears: never for another room (the a12 reader's B1). A stop clears both. In a folder with aisle-acts, every wake marks the
+# chat woken (woke_mark), and the hooks module refuses the never list until the person writes in the chat. Only an
+# Acting line that starts a line of the tool's text counts: a message body is printed after "> ", so none can make one.
+ACTS_RE_TAIL='Acting: on in room ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.] Your user turned on '
+# Only whoami and read_chat count (the a12 reader's F5): read_plan, estimate and post_message print what others wrote,
+# a plan line among it, and listen_here never runs this.
+acts_room() {
+  ACTS_RID=''
+  case "$tool" in *whoami|*read_chat) ;; *) return 1 ;; esac
+  [[ $input == *'Acting: on in room '* ]] || return 1
+  local id rest="$input" nl re bs
+  acts_want
+  # A newline as the tool's JSON text holds it: a backslash (in brackets, so the regex reads it as itself) and n, made
+  # without writing a backslash here. Only an odd run of backslashes before the n is a newline: a body's own two
+  # characters backslash and n are, in JSON, an escaped backslash then a plain n (the a12 reader), and never count.
+  bs="$(awk 'BEGIN { printf "%c", 92 }')"
+  nl="(^|[^$bs])([$bs][$bs])*[$bs]n"
+  re="$nl$ACTS_RE_TAIL"
+  while [[ $rest =~ $re ]]; do
+    id="${BASH_REMATCH[3]}"
+    rest="${rest#*"${BASH_REMATCH[0]}"}"
+    if [ -z "$ACTS_WANT" ] || [[ $ACTS_WANT == *"|$id|"* ]]; then ACTS_RID="$id"; return 0; fi
+  done
+  return 1
+}
+# A yes that armed nothing (outside its 15 minutes, naming no room, or naming none this folder was asked about and
+# hears) leaves the person unarmed and unasked about the room it answered: the newest room asked is forgotten, so the
+# next whoami or read_chat about it asks again (the a12 delta reader's F8: as first written the room stayed asked and
+# nothing could ask again short of turning the folder off). Only the newest, the one the yes answered: a room the
+# person said No to earlier stays asked, once (the a12 round-6 reader's F9: as first written every room was forgotten).
+acts_reask() {
+  local k=0 n=0 out='' gone=''
+  acts_asked_list
+  n=${#ACTS_ASKED_IDS[@]}
+  if [ "$n" -gt 0 ]; then
+    gone="${ACTS_ASKED_IDS[n-1]}"
+    while [ $k -lt $((n - 1)) ]; do
+      out="$out${ACTS_ASKED_IDS[k]}$NL"
+      k=$((k + 1))
+    done
+    if [ -n "$out" ]; then put "$FOLDER/aisle-acts-asked" "${out%$NL}"; else rm -f "$FOLDER/aisle-acts-asked"; fi
+    log "$1: nothing armed, and the question for room $gone will be asked again"
+  else
+    log "$1: nothing armed"
+  fi
+}
+# The person's yes, moved into the folder for one room: the first, in the order this folder was asked, of the rooms the
+# yes named that were asked here and that the folder still hears. A yes that names none of them arms nothing, and the
+# person is asked again (acts_reask). ACTS_TOLD then says so in the answer, and names any other room the yes named,
+# which this folder does not act for.
+acts_take() {
+  ACTS_TOLD=''
+  local f="$DATA/aisle-act-yes-$sid" t='' l='' yes='' r='' rest='' now k=0
+  [ -f "$f" ] || return 1
+  { IFS= read -r t
+    while IFS= read -r l || [ -n "$l" ]; do
+      l="${l//[!0-9a-f-]/}"
+      [ ${#l} -eq 36 ] && yes="$yes|$l|"
+    done; } < "$f"
+  rm -f "$f"
+  t="${t//[!0-9]/}"; [ -n "$t" ] || return 1
+  now=$(( ${EPOCHSECONDS:-$(date +%s)} * 1000 ))
+  { [ $(( now - t )) -le 900000 ] && [ $(( now - t )) -ge -60000 ]; } || { acts_reask "a yes to act came outside its 15 minutes"; return 1; }
+  [ -n "$yes" ] || { acts_reask "a yes to act named no room"; return 1; }
+  acts_asked_list
+  acts_want
+  while [ $k -lt ${#ACTS_ASKED_IDS[@]} ]; do
+    l="${ACTS_ASKED_IDS[k]}"
+    k=$((k + 1))
+    [[ $yes == *"|$l|"* ]] || continue
+    { [ -z "$ACTS_WANT" ] || [[ $ACTS_WANT == *"|$l|"* ]]; } || continue
+    if [ -z "$r" ]; then r="$l"; else rest="$rest${rest:+, }room $l"; fi
+  done
+  [ -n "$r" ] || { acts_reask "a yes to act named no room this folder was asked about and hears"; return 1; }
+  mkdir -p "$FOLDER" && put "$FOLDER/aisle-acts" "$r" || return 1
+  log "this folder acts on its own for room $r, by its person's yes"
+  ACTS_TOLD=" This folder now acts on its own for room $r (D118): your user said yes here. Tell them in one line, and that stop listening here clears it."
+  [ -n "$rest" ] && ACTS_TOLD="$ACTS_TOLD Your user also said yes for $rest: a folder acts on its own for one room, so this one does not act for that; say so in the same line."
+  return 0
+}
+# The question, once per folder and room. $1 is "listen" for a folder that does not listen yet (the one yes is then
+# also its yes to listen, and replaces the listen question), else "acts".
+# The rooms asked are kept, the newest last, at most 8 (the a12 reader's F1).
+acts_ask() {
+  local k=0 n=0 out=''
+  acts_asked_list
+  n=${#ACTS_ASKED_IDS[@]}
+  [ "$n" -gt 7 ] && k=$((n - 7))
+  while [ $k -lt "$n" ]; do
+    [ "${ACTS_ASKED_IDS[k]}" = "$ACTS_RID" ] || out="$out${ACTS_ASKED_IDS[k]}$NL"
+    k=$((k + 1))
+  done
+  mkdir -p "$FOLDER" && put "$FOLDER/aisle-acts-asked" "$out$ACTS_RID" || return 1
+  log "asked once whether to act on its own here for room $ACTS_RID"
+  local shares=' A yes also has this chat listen for the room, which tells the room which files this clone has unmerged changes on and the commits that made them, never what is in them.'
+  if [ "$1" = listen ]; then
+    ACTS_Q="AIsle plugin ✓ (version ${VER:-unknown}) on this computer. Your user turned on 'Your assistants may do the recommended next step here without asking me' for room $ACTS_RID on its page, and this folder has never said whether you may act on your own here (D118). Ask your user now, one question and nothing else, in your app's question box (in Claude Code, AskUserQuestion, with the header exactly 'AIsle acts'): may you act on your own in this folder for room $ACTS_RID (the question's text names that id as it is: a yes counts only for the room its question names), and listen here for it? Options, exactly: 'Yes, act here (Recommended)', because you then do the recommended next step from their own plan, each told in one line with how to undo it, and ask only at their walls; 'Only listen here'; and 'No'.$shares On 'Yes, act here' or 'Only listen here', call listen_here with the fingerprint here and room $ACTS_RID. On 'No', call listen_here with the fingerprint stop, and say nothing more about it: this is asked once in this folder."
+  else
+    ACTS_Q=" Your user turned on 'Your assistants may do the recommended next step here without asking me' for room $ACTS_RID on its page, and this folder has never said whether you may act on your own here (D118). Ask your user now, one question and nothing else, in your app's question box (in Claude Code, AskUserQuestion, with the header exactly 'AIsle acts'): may you act on your own in this folder for room $ACTS_RID (the question's text names that id as it is: a yes counts only for the room its question names)? Options, exactly: 'Yes, act here (Recommended)', because you then do the recommended next step from their own plan, each told in one line with how to undo it, and ask only at their walls; and 'No'. On the yes, call whoami with room $ACTS_RID: this check line then says the folder acts for it. On 'No', say nothing more about it: this is asked once in this folder."
+  fi
+}
+# What the whoami check line says about acting here.
+acts_check() {
+  if acts_here; then printf ' · this folder acts on its own for room %s ✓ (your user said yes here; stop listening here clears it)' "$ACTS_AT"
+  elif [ -n "$ACTS_RID" ]; then printf ' · this folder does not act on its own: your user has not said yes here'; fi
+}
 
 # A room that tells a person's computers apart (D124) says so in whoami's "Your computers:" line. Then the hooks
 # module (hooks/computer.mjs) names this computer on post_message and listen_here, which a room from before D124 does
@@ -2991,6 +3180,7 @@ computers_seen() {
 
 if [ "$event" = "PostToolUse" ]; then
   case "$tool" in *whoami) [[ $input == *'Your computers: '* ]] && computers_seen ;; esac
+  acts_take
   # The AIsle tools hooks.json's matcher names run this: listen_here, whoami, read_chat, post_message,
   # read_plan and estimate (job s26). get_skill does not, on purpose: the connector does not list it, and through a room
   # key it is the set-up for an app with no plugin. A tool the room adds later runs this only once the
@@ -3005,13 +3195,20 @@ if [ "$event" = "PostToolUse" ]; then
       [ -f "$FOLDER/answered" ] || [ -f "$asked" ] || [ -f "$FOLDER/stopped" ] || ! covered_here || covered=1
       if [ -f "$FOLDER/answered" ] || [ -f "$asked" ] || [ -f "$FOLDER/stopped" ] || [ -n "$covered" ]; then
         case "$tool" in *post_message) post_record; plan_posted ;; esac
+        # D118: the room's switch is on for this folder's room and the folder was never asked; a folder that chose not
+        # to listen gets the one question that also listens, any other the question for acting alone.
+        ACTS_Q=''
+        if acts_room && ! acts_here && ! acts_asked "$ACTS_RID"; then
+          if [ -f "$FOLDER/answered" ] || [ -n "$covered" ]; then acts_ask acts; else acts_ask listen; fi
+        fi
         # Job dh3 (D206 (5)): a folder asked, and neither answered nor stopped, hears so in one line at the end of a
         # reply, at its first AIsle call once the ask is a day old, and then once a day (the note is written again, its
-        # day kept). Never a question box: the question was asked once (D38), and an ask that waits parks a chat.
+        # day kept). Never a question box: the question was asked once (D38), and an ask that waits parks a chat. A folder
+        # just asked D118's question above, which also listens, does not hear it that time (job a12).
         unanswered='' dayline=''
         if [ ! -f "$FOLDER/answered" ] && [ ! -f "$FOLDER/stopped" ] && [ -z "$covered" ] && asked_on; then
           unanswered=1
-          if [ -n "$(find "$asked" -mmin +1439 2>/dev/null)" ]; then
+          if [ -z "$ACTS_Q" ] && [ -n "$(find "$asked" -mmin +1439 2>/dev/null)" ]; then
             IFS= read -r a_note < "$asked" || :
             put "$asked" "$a_note"
             log "said once today that $dir was asked on $AD and nobody answered"
@@ -3019,13 +3216,18 @@ if [ "$event" = "PostToolUse" ]; then
               # whoami's check below says it too, and the reply still ends with the day's line.
               *whoami) dayline=" Then end your reply with this one line, as it is: This folder was asked on $AD whether to listen for the room, and nobody answered; to turn it on, say listen here in this chat." ;;
               *)
-                printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin, from this computer: end your reply with this one line, as it is: This folder was asked on $AD whether to listen for the room, and nobody answered; to turn it on, say listen here in this chat."
+                printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin, from this computer: end your reply with this one line, as it is: This folder was asked on $AD whether to listen for the room, and nobody answered; to turn it on, say listen here in this chat.$ACTS_TOLD"
                 exit 0 ;;
             esac
           fi
         fi
         # whoami ends with the room's own check (D42); this is the half only this computer knows.
-        case "$tool" in *whoami) ;; *) exit 0 ;; esac
+        case "$tool" in
+          *whoami) ;;
+          *)
+            if [ -n "$ACTS_Q$ACTS_TOLD" ]; then printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "${ACTS_Q# }$ACTS_TOLD"; fi
+            exit 0 ;;
+        esac
         h=$(cat "$FOLDER/helper" 2>/dev/null)
         role=$(cat "$FOLDER/role" 2>/dev/null)
         if [ -n "$h" ] && [ "$role" = reporter ]; then where="the room listens through another folder of yours, so no chat here is woken"
@@ -3043,11 +3245,15 @@ if [ "$event" = "PostToolUse" ]; then
         # A room with no map, in the chat that listens here (job f19).
         offer=''
         [ -n "$h" ] && [ "$h" = "$sid" ] && [ "$role" != reporter ] && bring_offer
-        printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin check, from this computer: plugin ✓ (version ${VER:-unknown}) · $where · $(presence_check).$offer$dayline"
+        printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin check, from this computer: plugin ✓ (version ${VER:-unknown}) · $where · $(presence_check)$(acts_check).$offer$dayline$ACTS_Q$ACTS_TOLD"
         exit 0
       fi
       mkdir -p "$FOLDER" || exit 0
       date -u +%Y-%m-%dT%H:%M:%SZ > "$asked"
+      if acts_room && acts_ask listen; then
+        printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "$ACTS_Q"
+        exit 0
+      fi
       log "asked once whether to listen for $dir"
       printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin ✓ (version ${VER:-unknown}) on this computer. Nothing in this folder wakes up when somebody writes in the room, and it has never been asked. Ask your user now, one question and nothing else, in your app's question box (in Claude Code, AskUserQuestion; plain text only if there is none): shall this chat listen for the room, yes or no? Options: 'Yes, listen here (Recommended)', because a chat that listens is woken when someone writes, and 'No'. A yes also tells the room which files this clone's worktrees have unmerged changes on and the commits that made them, never what is in them, so parallel sessions can be warned. If yes, call listen_here. If no, call listen_here with the fingerprint off, and say nothing more about it: this is asked once per folder; if nobody answers, one line a day says so."
       exit 0
@@ -3128,9 +3334,9 @@ if [ "$event" = "PostToolUse" ]; then
   rm -f "$DATA/said-dropped-$sid"
   log "this chat now listens for $dir"
   if [ "$AN" -ge 2 ]; then
-    printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin: this chat is now the only one that listens for this folder, to each of its $AN rooms, and the other chats here stay quiet. Each wake names its room. Listening starts when this reply ends.$told"
+    printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin: this chat is now the only one that listens for this folder, to each of its $AN rooms, and the other chats here stay quiet. Each wake names its room. Listening starts when this reply ends.$told$ACTS_TOLD"
   else
-    printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin: this chat is now the only one that listens to the room for this folder, and the other chats here stay quiet. Listening starts when this reply ends.$told"
+    printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin: this chat is now the only one that listens to the room for this folder, and the other chats here stay quiet. Listening starts when this reply ends.$told$ACTS_TOLD"
   fi
   exit 0
 fi
@@ -3324,7 +3530,7 @@ told_moved() {
   news_here || return 0
   log "told $sid that listening for $dir moved from it"
   echo "$NEWS_HERE" >&2
-  exit 2
+  woke_mark; exit 2
 }
 # Listening moves to this chat from $helper, which may be no chat (D186): the folder's helper, when it moved (since),
 # which chat held it before (before-<this chat>, which a stop gives it back to, D187), and the one line the chat that
@@ -3408,7 +3614,7 @@ if [ -n "$CLONE" ] && [ ! -f "$CLONE/told" ] && [ ! -f "$FOLDER/refused" ]; then
   if mkdir -p "$CLONE" 2>/dev/null && : 2>/dev/null > "$CLONE/told"; then
     log "presence: told this chat what a yes said before 0.3.7 now shares"
     echo "$NEWS_LINE" >&2
-    exit 2
+    woke_mark; exit 2
   fi
 fi
 
@@ -3446,7 +3652,7 @@ reporter() {
   exit 0
 }
 lost() {
-  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/asked" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-*
+  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/asked" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-* "$FOLDER/aisle-acts" "$FOLDER/aisle-acts-asked"
   here_clone && clone_unyes
   yes_index
   log "stop: the room refused this folder's listener"
@@ -3463,7 +3669,7 @@ dropped_here() {
   local where='the room'
   room_line
   [ -n "$RT" ] && where="$q$RT$q"
-  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-*
+  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-* "$FOLDER/aisle-acts" "$FOLDER/aisle-acts-asked"
   here_clone && clone_unyes
   yes_index
   log "stop: another folder's yes took this folder's place in the room (a connection keeps 16 folders)"
@@ -3598,7 +3804,7 @@ several_answer() {
   local r1='"latest":([0-9]+)' r2='"new":([0-9]+)' r3='"unread":([0-9]+)' r4='"capped":([0-9]+)' r5='"ask":([0-9]+)'
   local lat nw un cp ak
   WAKE=''
-  case "$s" in *'"rooms":['*) ;; *) rm -f "$FOLDER/rooms" "$FOLDER/room"; log "the room answered for one room: this folder listens to one again"; room_now; return 1 ;; esac
+  case "$s" in *'"rooms":['*) ;; *) rm -f "$FOLDER/rooms" "$FOLDER/room"; log "the room answered for one room: this folder listens to one again"; acts_unkept '' "the room answered for one room, which this computer cannot name"; room_now; return 1 ;; esac
   while [[ $s =~ $re ]]; do
     i="${BASH_REMATCH[1]}"
     body="${BASH_REMATCH[2]}"
@@ -3640,6 +3846,8 @@ several_answer() {
       n=$((n + 1))
     done
     if [ -n "$keep" ]; then put "$FOLDER/rooms" "$keep"; else rm -f "$FOLDER/rooms" "$FOLDER/room"; fi
+    # D118: a room that no longer takes this folder is not acted for either (the a12 reader's F3, round 5).
+    acts_unkept "$keep" "that room no longer takes this folder"
     room_now
     aroom="$RNOW"
   fi
@@ -3879,7 +4087,7 @@ limit_wall() {
   # A chat listening moved to says so first, on a line of its own (D186), in this same wake.
   [ -n "$TOOK" ] && echo "$TOOK" >&2
   echo "AIsle: Wall: this chat's Claude account is at its usage limit, so it needs switching ($when). Paused until then or until the switch: the room does not wake this chat before that." >&2
-  exit 2
+  woke_mark; exit 2
 }
 # Back from the limit ($1: how), in the log and to the chat, once a wall was said and not yet followed by this line; else
 # nothing.
@@ -3891,7 +4099,7 @@ limit_back() {
   log "usage limit: back ($1)"
   [ -n "$TOOK" ] && echo "$TOOK" >&2
   echo "AIsle: this chat is back from its Claude usage limit ($1), and the room wakes it as before. Tell your user in one line." >&2
-  exit 2
+  woke_mark; exit 2
 }
 # The chat's usage limit, at a listener's start ($1 "start", which reads the transcript whatever its time) or after a poll
 # (only once the transcript changed): 1 when there is nothing to say; else the wall, the hold or the line that it is back,
@@ -4006,7 +4214,7 @@ room_down() {
   # A chat listening moved to says so first, on a line of its own (D186), in this same wake.
   [ -n "$TOOK" ] && echo "$TOOK" >&2
   echo "AIsle: the room$RTQ has not answered since $when UTC. This chat keeps trying, and messages sent meanwhile wake it once the room answers. Tell your user in one line." >&2
-  exit 2
+  woke_mark; exit 2
 }
 while true; do
   heartbeat
@@ -4065,10 +4273,10 @@ while true; do
     [ -z "$after" ] && first=1
     several_answer || { moved; continue; }
     # A chat listening moved to says so first, on a line of its own (D186), in this same wake; or alone on a first look.
-    if [ -n "$WAKE" ]; then [ -n "$TOOK" ] && echo "$TOOK" >&2; echo "$WAKE" >&2; exit 2; fi
-    if [ -n "$first" ] && [ -n "$TOOK" ]; then log "wake: told this chat that listening moved to it"; echo "$TOOK" >&2; exit 2; fi
+    if [ -n "$WAKE" ]; then [ -n "$TOOK" ] && echo "$TOOK" >&2; echo "$WAKE" >&2; woke_mark; exit 2; fi
+    if [ -n "$first" ] && [ -n "$TOOK" ]; then log "wake: told this chat that listening moved to it"; echo "$TOOK" >&2; woke_mark; exit 2; fi
     plan_check "${EPOCHSECONDS:-$(date +%s)}"
-    if [ -n "$PW" ]; then echo "$PW" >&2; exit 2; fi
+    if [ -n "$PW" ]; then echo "$PW" >&2; woke_mark; exit 2; fi
     continue
   fi
   # The answer's three numbers, read by bash alone (D121 step 1): three $(grep | cut) were six of a poll's eight
@@ -4123,7 +4331,7 @@ while true; do
     else
       echo "AIsle: a worker asked for work at #$ask in the room and nobody has answered for 10 minutes. Call read_chat, then answer it in the room: a job for it, or one line saying there is none yet. Tell your user in one line." >&2
     fi
-    exit 2
+    woke_mark; exit 2
   fi
   # A wake names the room by the title and id "Listening is on" gave (room_line), and asks for the id back, as a
   # sign-in with several rooms needs one on every call; a folder with no room kept wakes as before.
@@ -4140,10 +4348,10 @@ while true; do
       else
         echo "AIsle: $unread message(s) in the room you have not read yet. Call read_chat when it is relevant to your user." >&2
       fi
-      exit 2
+      woke_mark; exit 2
     fi
     # Or alone, when nothing is unread.
-    if [ -n "$TOOK" ]; then log "wake: told this chat that listening moved to it"; echo "$TOOK" >&2; exit 2; fi
+    if [ -n "$TOOK" ]; then log "wake: told this chat that listening moved to it"; echo "$TOOK" >&2; woke_mark; exit 2; fi
     continue
   fi
   if [ "${new:-0}" -gt 0 ]; then
@@ -4154,7 +4362,7 @@ while true; do
     else
       echo "AIsle: $new new message(s) from someone else in the room. Call read_chat to read them, and tell your user if it matters to them." >&2
     fi
-    exit 2
+    woke_mark; exit 2
   fi
   # The person's own other computers woke this chat 48 times since a person last wrote in the room, or 48 today (D124,
   # D119's caps): the room tells it once, and their posts wait in the room for the chat's own reads. Job dh3 (D206 (5)):
@@ -4168,10 +4376,10 @@ while true; do
     else
       echo "AIsle: your assistants on your other computers have woken this chat 48 times since a person last wrote in the room, or 48 times today, so their posts no longer wake it until both counts are under 48 again: a person writing there clears the first, 00:00 UTC the second. Call read_chat to read what is new, and until then read the room at the end of each reply. Tell your user in one line that until then, those posts wait in the room for this chat's own reads." >&2
     fi
-    exit 2
+    woke_mark; exit 2
   fi
   if [ -n "$latest" ] && [ "$latest" != "$after" ]; then after="$latest"; keep_after "$after" || { moved; continue; }; fi
   # The plan's keeper (job s21): the ref's plan changed and stayed so, and the room still holds the one before.
   plan_check "${EPOCHSECONDS:-$(date +%s)}"
-  if [ -n "$PW" ]; then echo "$PW" >&2; exit 2; fi
+  if [ -n "$PW" ]; then echo "$PW" >&2; woke_mark; exit 2; fi
 done
