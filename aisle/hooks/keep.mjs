@@ -29,9 +29,9 @@
 // copied below and test/keep-goal.test.mjs pins each copy to its source. Signatures use the environment's own Web
 // Crypto (crypto.subtle), as chat-mark-rules.mjs's chatIdOf does.
 //
-// Inert: hooks.json names nothing here and nothing calls findGoal on a real chat. index.mjs names this file (KEEP_MODULE)
-// without loading it, and
-// KEEP.wired is false. Job kg4 switches it on (kg9-plan.md, "How kg4 switches it on").
+// Wired by job kg4: keep-hook.mjs, the Stop, UserPromptSubmit and read_chat command hooks in hooks.json, calls findGoal and
+// roomLimitRecord (kg9-plan.md, "How kg4 switches it on"). The hooks module still never loads this file: index.mjs names it
+// (KEEP_MODULE) without loading it, so a broken keep.mjs can never stop the self-update loading.
 import { chatIdOf, sessionText } from './chat-mark-rules.mjs';
 
 /** The plugin data's own folder for D126 (tools/oversee.mjs KEEP_DIR). */
@@ -46,8 +46,8 @@ export const JOB_FILE = '.aisle-job';
 export const PLAN_FILE = 'aisle/PLAN.md';
 /** What /goal's own argument says to end it with (docs-facts.md, goal.md). */
 export const GOAL_CLEAR_WORDS = Object.freeze(['clear', 'stop', 'off', 'reset', 'none', 'cancel']);
-/** False until job kg4 wires the rule; nothing in the plugin calls findGoal on a real chat while it is. */
-export const KEEP_WIRED = false;
+/** True since job kg4 wired the rule: keep-hook.mjs, run by hooks.json's command hooks, calls findGoal on a real chat. */
+export const KEEP_WIRED = true;
 
 // ---- 1. Copies, each pinned to its source by test/keep-goal.test.mjs ----------------------------------------------------
 
@@ -552,5 +552,5 @@ export const ioFromHooks = ($) => ({
   text: async (p) => { try { return (await $.fs.exists(p)) ? String(await $.fs.read(p)) : null; } catch { return null; } },
 });
 
-/** What index.mjs re-exports, inert: kg4 calls findGoal and roomLimitRecord from the hooks it wires. */
+/** findGoal and roomLimitRecord are called by keep-hook.mjs, the runner kg4 wired in hooks.json. */
 export const KEEP = Object.freeze({ wired: KEEP_WIRED, findGoal, pickGoal, roomLimitRecord, ioFromHooks, projectRoot });

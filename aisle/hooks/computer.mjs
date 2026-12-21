@@ -3,14 +3,16 @@
 // computers are woken by it. What it adds, and when, is decided in computer-rules.mjs. A hooks module, like
 // chat-mark.mjs: no Node, `$` reaches everything outside, and nothing here may throw or make the person wait. Anything
 // that goes wrong sends the call with no computer, which the room takes as it took every post before D124. It reaches
-// no network and runs no program. It reads Claude Code's own local config for its account id alone, at most once in
-// 10 minutes. It writes only in the plugin's own data folder: `computer-id` once per computer, and `pc-<session>`,
+// no network and runs no program. It reads the account id the Claude desktop app hands Claude Code
+// (`CLAUDE_CODE_ACCOUNT_UUID`), else Claude Code's own local config for its account id alone, at most once in 10 minutes. It writes only in the plugin's own data folder: `computer-id` once per computer, and `pc-<session>`,
 // which tells this chat's listener (listen.sh) to name the computer to the room too, from then on. A call it takes as
-// AIsle's also adds its server to `servers-<session>` (D161, allow.mjs).
+// AIsle's also adds its server to `servers-<session>` (D161, allow.mjs), and a turn whose tool list has an AIsle room
+// writes `computers` once per computer (job dh2), as listen.sh does on whoami's "Your computers:" line.
 import { anyTakesChat, chatIdOf } from './chat-mark-rules.mjs';
 import {
   COMPUTER_TOOLS, aisleRoom, COMPUTER_ID_FILE, COMPUTER_NAME_FILE, COMPUTERS_FLAG, pcFileOf, parseComputerId,
-  newComputerId, hostOf, configFilesOf, claudeAccountIdOf, claudeAccountHashOf, computerField, withComputer, ACCOUNT_READ_MS,
+  newComputerId, hostOf, configFilesOf, claudeAccountIdOf, liveAccountIdOf, claudeAccountHashOf, computerField, withComputer,
+  ACCOUNT_READ_MS,
 } from './computer-rules.mjs';
 import { dataFolderFromRoot } from './reopen-rules.mjs';
 import { allowServer } from './allow.mjs';
@@ -47,14 +49,19 @@ async function accountOf($, kept) {
   try {
     // Each name written out: the engine lists the variables a module reads, from the call sites.
     const quiet = (p) => Promise.resolve(p).catch(() => '');
-    const configDir = await quiet($.env.get('CLAUDE_CONFIG_DIR'));
-    const home = await quiet($.env.get('HOME'));
-    const userProfile = await quiet($.env.get('USERPROFILE'));
-    for (const file of configFilesOf({ configDir, home, userProfile })) {
-      const text = await textOf($, file);
-      if (!text) continue;
-      account = await claudeAccountHashOf(claudeAccountIdOf(text));
-      break;
+    // The account the desktop app runs this chat on first (job cm1): its account swap leaves `.claude.json` as it was.
+    const live = liveAccountIdOf(await quiet($.env.get('CLAUDE_CODE_ACCOUNT_UUID')));
+    if (live) account = await claudeAccountHashOf(live);
+    else {
+      const configDir = await quiet($.env.get('CLAUDE_CONFIG_DIR'));
+      const home = await quiet($.env.get('HOME'));
+      const userProfile = await quiet($.env.get('USERPROFILE'));
+      for (const file of configFilesOf({ configDir, home, userProfile })) {
+        const text = await textOf($, file);
+        if (!text) continue;
+        account = await claudeAccountHashOf(claudeAccountIdOf(text));
+        break;
+      }
     }
   } catch {
     account = null;
@@ -114,20 +121,24 @@ async function filled($, e, kept) {
  * At a main-loop turn's start, before the chat has called anything: on a computer whose room tells computers apart,
  * this chat's listener may name the computer from now on, since every post of this chat will. Called by chat-mark.mjs's
  * own turn.start, since the engine refuses a second turn.start with no matcher (`claude plugin validate`, 2.1.308).
- * The flag first: on a computer no room marked, a turn costs one look. Never throws.
+ * Job dh2 (D206 (4)): on a computer not marked yet, a tool list with an AIsle room marks it first, as whoami's line
+ * does through listen.sh, so a listener names its computer with no whoami there. The flag first: on a computer not
+ * marked, a list with no AIsle room costs one look and the list, and writes nothing. Never throws.
  */
 export async function computerAtTurn($) {
   try {
     const data = dataFolderFromRoot($.plugin.root);
-    if (!data || !(await $.fs.exists(`${data}/${COMPUTERS_FLAG}`))) return;
+    if (!data) return;
+    const marked = await $.fs.exists(`${data}/${COMPUTERS_FLAG}`);
     const sessionId = await $.session.id();
     const file = pcFileOf(data, sessionId);
-    if (!file || (await $.fs.exists(file))) return;
+    if (!file || (marked && (await $.fs.exists(file)))) return;
     if (!anyTakesChat(await $.tool.list())) return;
+    if (!marked) await $.fs.write(`${data}/${COMPUTERS_FLAG}`, '');
     const id = await computerIdOf($, data);
     if (id) await tellListener($, data, sessionId, id);
   } catch {
-    // Then the chat's first post tells its listener (tellListener).
+    // Then the chat's first post tells its listener (tellListener), once the computer is marked.
   }
 }
 

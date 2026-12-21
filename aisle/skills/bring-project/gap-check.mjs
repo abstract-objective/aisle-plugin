@@ -7,14 +7,16 @@
 //   node gap-check.mjs --dir <the project's folder> --add P5   the plan lines for those areas, to paste
 // gaps.mjs and company-map.mjs are the AO engine's own files (engine/aisle/), copied here byte for byte (a test).
 // First, the goal (D203, job gf2b): it reads aisle/GOAL.md too, and says an Owner line with no goal, a GOAL.md line 1
-// over 200 characters, and an Owner goal that is not that line. A plan that has its goal adds no line.
+// over 200 characters, and an Owner goal that is not that line. A plan that has its goal adds no line. Job gf2d: also a
+// plan with no Owner line, an Owner goal with no GOAL.md goal line, and a GOAL.md line 1 holding " | ".
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gapReport, missingNow } from './gaps.mjs';
 import { COMPANY_MAP, FIRST_JOBS, DEPT_NAMES } from './company-map.mjs';
 
-const KIND = /^(\s*)(?:[-*]\s+|\d+\.\s+)?(Owner|Overseer|Domain|Sub[- ]?domain|Job)\b\s*([^:|]*?)\s*:\s*(.*)$/i;
+// A node line, its list mark as parsePlan takes it (job gf2d): "-", "*" or "+", or "1." or "1)", then blanks.
+const KIND = /^(\s*)(?:(?:[-*+]|\d+[.)])\s+)?(Owner|Overseer|Domain|Sub[- ]?domain|Job)\b\s*([^:|]*?)\s*:\s*(.*)$/i;
 const KINDS = { owner: 'Owner', overseer: 'Overseer', domain: 'Domain', 'sub-domain': 'Sub-domain', 'sub domain': 'Sub-domain', subdomain: 'Sub-domain', job: 'Job' };
 
 // The plan's tree as the gap check reads it: each line's kind, id, title, parent, and the fields that say a job is
@@ -105,14 +107,22 @@ export function goalLineWhole(text) {
   return '';
 }
 // The report's goal lines, before the company map's. `goal` is aisle/GOAL.md's text, or null when there is none.
+// Job gf2d: with an Owner goal, a line is said exactly when post-plan.sh would refuse the plan, and on the same fact.
 export function goalNotes(text, goal, file = 'aisle/PLAN.md') {
   const owner = readTree(text).nodes.find((n) => n.kind === 'Owner');
-  const line = goal == null ? '' : goalLineWhole(goal);
-  const chars = [...line].length;
+  const whole = goal == null ? '' : goalLineWhole(goal);
+  const chars = [...whole].length;
+  const line = whole.trim();
   const out = [];
-  if (owner && !owner.goal) out.push(`The Owner line of ${file} has no goal: write | goal: "<aisle/GOAL.md line 1>" on it, so every chat gets the project's goal first.`);
+  // No Owner line at all: the engine's goalGaps' words.
+  if (!owner) out.push('The plan has no Owner line, so no project goal; write Owner: <name> | goal: "<aisle/GOAL.md line 1>" as its first line.');
+  else if (!owner.goal) out.push(`The Owner line of ${file} has no goal: write | goal: "<aisle/GOAL.md line 1>" on it, so every chat gets the project's goal first.`);
   if (chars > PROJECT_GOAL_MOST) out.push(`aisle/GOAL.md line 1, the project's goal, is ${chars.toLocaleString('en-US')} characters: it should be ${PROJECT_GOAL_MOST} at most, so every chat gets it whole.`);
-  if (owner?.goal && line && owner.goal !== line.trim()) out.push(`The Owner line's goal in ${file} is not aisle/GOAL.md line 1, the project's goal: write it as that line, word for word.`);
+  // " | " ends a field on a plan line (readTree's split, the engine's and post-plan.sh's), so no Owner goal can be a
+  // line holding it: "word for word" could not be done.
+  if (line.includes(' | ')) out.push(`aisle/GOAL.md line 1, the project's goal, holds " | ", which separates the fields of a plan line, so no Owner line can hold that goal whole: write it without the bar (a comma in its place), on GOAL.md line 1 and as the Owner line's goal in ${file}, word for word.`);
+  else if (owner?.goal && !line) out.push(`The Owner line of ${file} has a goal, and aisle/GOAL.md ${goal ? 'has no goal line' : 'is missing or empty'}: write the project's goal on its first line, in the same words, so every chat gets it first.`);
+  else if (owner?.goal && owner.goal !== line) out.push(`The Owner line's goal in ${file} is not aisle/GOAL.md line 1, the project's goal: write it as that line, word for word.`);
   return out;
 }
 

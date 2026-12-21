@@ -76,7 +76,24 @@ if [ "$1" = "--worker" ]; then
 else
   # The hook's input is JSON on stdin. Read it without ever blocking on a stdin that stays open.
   # A copy handed the hook by an older one (D84) runs in its process, with the input it read.
-  [ -n "$AISLE_HANDED" ] || IFS= read -r -t 3 -d '' input
+  if [ -z "$AISLE_HANDED" ]; then
+    IFS= read -r -t 3 -d '' input
+    # Git Bash reads a pipe one byte per system call, and on a busy PC that was about 0.2 ms a byte (measured 2026-12-21):
+    # a 16,000-character plan post's PostToolUse input was cut at 14,415 of its 16,296 bytes by the 3 seconds, so its
+    # plan_posted never matched (job pl9h's test). A read that timed out keeps what it read: while each 3 seconds still
+    # brings more, read on, at most 3 times more (the hook's 15 seconds); a stdin left open with nothing on it still ends
+    # the read after 3 seconds.
+    in_rc=$? in_more='' in_n=0
+    while [ "$in_rc" -gt 128 ] && [ "$in_n" -lt 3 ]; do
+      in_more=''
+      IFS= read -r -t 3 -d '' in_more
+      in_rc=$?
+      [ -n "$in_more" ] || break
+      input="$input$in_more"
+      in_n=$((in_n + 1))
+    done
+    unset in_rc in_more in_n
+  fi
 fi
 
 # The folders that said yes to a room, in "$DATA/yes" as |key|key|, where a key is the folder's name in
@@ -320,6 +337,16 @@ say_once() {
   touch "$marker"
   echo "$2" >&2
   exit 2
+}
+
+# The day this folder was asked whether to listen (D38), as YYYY-MM-DD, into AD, from its asked note (job dh3); fails
+# where it was never asked. A note this plugin did not write gives "an earlier day".
+asked_on() {
+  local a=''
+  AD=''
+  [ -f "$FOLDER/asked" ] || return 1
+  IFS= read -r a < "$FOLDER/asked" || :
+  if [[ $a =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})T ]]; then AD="${BASH_REMATCH[1]}"; else AD='an earlier day'; fi
 }
 
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
@@ -656,10 +683,11 @@ chat_folder() {
 # characters (C0, DEL and C1) and the line and paragraph separators. Letters outside ASCII are kept. Cut to 40
 # characters, never inside one, and trimmed. A title is text a room's owner writes, and the wake reaches Claude
 # through a hook: this keeps a title from closing the wake's quotes or breaking its line, not from saying words.
-# Byte by byte in the C locale, so it reads the same whatever locale the hook runs in.
+# Byte by byte in the C locale, so it reads the same whatever locale the hook runs in. A second argument cuts at that
+# many characters instead of 40 (the nudge's target, job wk2c: 64, the server's TARGET_MAX), and CTCUT says it cut.
 clean_title() {
-  local LC_ALL=C s="$1" c n m k i=0 chars=0
-  CT=''
+  local LC_ALL=C s="$1" c n m k i=0 chars=0 most="${2:-40}"
+  CT='' CTCUT=''
   while [ $i -lt ${#s} ]; do
     c="${s:i:1}"
     printf -v n '%d' "'$c"
@@ -680,9 +708,10 @@ clean_title() {
       [ "$k" -lt 0 ] && k=$((k + 256))
       if [ "$k" -eq 168 ] || [ "$k" -eq 169 ]; then i=$((i + 2)); continue; fi
     fi
-    # A byte that starts a character (not 0x80 to 0xBF, which go on one) is the 41st: the title ends before it.
+    # A byte that starts a character (not 0x80 to 0xBF, which go on one) is the 41st (or past the limit given): the
+    # title ends before it.
     if [ "$n" -lt 128 ] || [ "$n" -ge 192 ]; then
-      [ $chars -ge 40 ] && break
+      [ $chars -ge "$most" ] && { CTCUT=1; break; }
       chars=$((chars + 1))
     fi
     CT="$CT$c"
@@ -799,6 +828,17 @@ chat_start() {
   fi
   [ -f "$FOLDER/since" ] && { IFS= read -r s < "$FOLDER/since" || :; }
   if [ -n "$s" ]; then CS="listening since $s UTC"; else CS='its start is not known on this computer'; fi
+}
+# Whether chat $1's listener is paused at its Claude usage limit (job d17b, the listener's limit_held below), in words for
+# whoami's check line, into LW: its note, said-paused-<chat>, holds when the pause ends and how its wall put the reset, so a
+# person in another chat here hears the wall too. Bash alone.
+limit_words() {
+  local u='' w=''
+  LW=''
+  [ -f "$DATA/said-paused-$1" ] && { IFS=' ' read -r u w < "$DATA/said-paused-$1" || :; }
+  case "$u" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$u" -gt "${EPOCHSECONDS:-$(date +%s)}" ] || return 0
+  LW=", but its Claude account is at its usage limit, so it needs switching ($w): paused until then or until the switch"
 }
 
 # Whether an off (a stop until 0.3.29, D187) must first say what it turns off (d14): it does where this folder listens
@@ -2570,9 +2610,13 @@ PLAN_CHECK=60 PLAN_FETCH=600 PLAN_QUIET=120 PLAN_GAP=1800 PLAN_UNANSWERED=3 PLAN
 # stamp of the first (plan-pending till then). Only the default branch's plan counts, as tools/plan-source.mjs finds
 # that branch: refs/remotes/origin/HEAD, else the first of origin/main, origin/master, main and master that exists.
 # The JSON's newline is two characters (four with a CR), so (..){1,2} matches it without this file holding a backslash.
+# Job pl9h: once the project has an archive (aisle/PLAN-DONE.md), a full Plan:'s second line names its Done: block
+# ("Done: #<stamp>" or "Done: #<stamp> in <n> parts", plan.mjs DONE_REF) and its Source line is the third, so that one
+# line may come between (a patch names its Done: block on its third line, after the Source line, which needs nothing).
 plan_posted() {
   local ok='"(text|tool_response)" *: *"Posted as #' first last
   first='"body" *: *"Plan( 1/([0-9]{1,3}) #([a-z0-9]{1,12})| patch on [0-9a-f]{7,40} #[a-z0-9]{1,12})?:(..){1,2}'
+  first="${first}(Done: #[a-z0-9]{1,12}( in [0-9]{1,3} parts)?(..){1,2})?"
   first="${first}Source: ([A-Za-z0-9][A-Za-z0-9._/-]{0,199}) of ([A-Za-z0-9][A-Za-z0-9._/-]{0,199}) at [0-9a-f]{4,40}( [(][0-9 :+T-]{0,40}[)])?, blob ([0-9a-f]{7,40})"
   last='"body" *: *"Plan ([0-9]{1,3})/([0-9]{1,3}) #([a-z0-9]{1,12}):'
   local kind=full blob ref path n s pa pb pk full_at patches=0 ps pn def x
@@ -2582,7 +2626,7 @@ plan_posted() {
   [ -f "$FOLDER/stopped" ] && return 0
   case "$dir" in ''|*"$TAB"*|*"$NL"*) return 0 ;; esac
   if [[ $input =~ $first ]]; then
-    n="${BASH_REMATCH[2]}" s="${BASH_REMATCH[3]}" path="${BASH_REMATCH[5]}" ref="${BASH_REMATCH[6]}" blob="${BASH_REMATCH[8]}"
+    n="${BASH_REMATCH[2]}" s="${BASH_REMATCH[3]}" path="${BASH_REMATCH[8]}" ref="${BASH_REMATCH[9]}" blob="${BASH_REMATCH[11]}"
     case "${BASH_REMATCH[1]}" in " patch"*) kind=patch ;; esac
     if [ -n "$n" ] && [ "$n" != 1 ]; then
       put "$FOLDER/plan-pending" "$s$TAB$n$TAB$blob$TAB$ref$TAB$path"
@@ -2624,7 +2668,7 @@ plan_posted() {
 # chat, or nothing. Its own notes, apart from the hook's, in $FOLDER/plan-seen: the blob it saw and since when, when
 # it last fetched and woke the chat, the wakes since the last plan post and that post's time, and whether fetching
 # fails. They outlive this listener, so a new one keeps the limits.
-PLAN_LOOK=0 PW='' PLAN_TOP='' PLAN_TOP_OF='' PLAN_SAID=''
+PLAN_LOOK=0 PW='' PLAN_TOP='' PLAN_HOME='' PLAN_SAID='' PLAN_NONE_LOOK=0
 plan_fetch() {
   local top="$1" n=0 p
   # No prompt of any kind: ssh asks its askpass, which is "true" and answers nothing, never the terminal, whatever ssh
@@ -2642,9 +2686,35 @@ plan_fetch() {
   done
   wait "$p"
 }
+# The folder whose two programs post the plan (job rw8), into PLAN_TOP: the posting folder's own worktree when it has
+# tools/post-plan.mjs and tools/now.mjs, as before; else another worktree of the same repository whose two programs are
+# the ref's own as git stores them (git hash-object against git rev-parse <ref>:<path>), so a worktree with a changed
+# copy is never used; else none (1). A plan posted from a worktree of a branch without them (the brain's temp one) has
+# its keeper's root there. PLAN_HOME: the posting folder's worktree, for the words.
+plan_tools() {
+  local root="$1" ref="$2" want got wt line
+  PLAN_TOP=''
+  PLAN_HOME=$(git -C "$root" rev-parse --show-toplevel 2> /dev/null) || PLAN_HOME=''
+  if [ -n "$PLAN_HOME" ] && [ -f "$PLAN_HOME/tools/post-plan.mjs" ] && [ -f "$PLAN_HOME/tools/now.mjs" ]; then
+    PLAN_TOP="$PLAN_HOME"
+    return 0
+  fi
+  case "$ref" in ''|-*) return 1 ;; esac
+  want=$(git -C "$root" rev-parse "$ref:tools/post-plan.mjs" "$ref:tools/now.mjs" 2> /dev/null) || return 1
+  while IFS= read -r line; do
+    case "$line" in "worktree "*) wt="${line#worktree }" ;; *) continue ;; esac
+    { [ "$wt" != "$PLAN_HOME" ] && [ -f "$wt/tools/post-plan.mjs" ] && [ -f "$wt/tools/now.mjs" ]; } || continue
+    got=$(git -C "$wt" hash-object -- tools/post-plan.mjs tools/now.mjs 2> /dev/null) || continue
+    if [ "$got" = "$want" ]; then
+      PLAN_TOP="$wt"
+      return 0
+    fi
+  done < <(git -C "$root" worktree list --porcelain 2> /dev/null)
+  return 1
+}
 plan_check() {
   PW=''
-  local now="$1" pa pb pk pf pn pr pp root sb=- sa=0 lf=0 lw=0 un=0 cp=0 ff=0 x old blob top pd dir_arg how why keeper=''
+  local now="$1" pa pb pk pf pn pr pp root sb=- sa=0 lf=0 lw=0 un=0 cp=0 ff=0 x old blob top pd dir_arg how why keeper='' nw=''
   [ -f "$FOLDER/plan-posted" ] || return 0
   [ $(( now - PLAN_LOOK )) -ge "$PLAN_CHECK" ] || return 0
   PLAN_LOOK="$now"
@@ -2682,15 +2752,28 @@ plan_check() {
       *)
         if [ "$blob" != "$sb" ]; then sb="$blob" sa="$now"
         elif [ $(( now - sa )) -ge "$PLAN_QUIET" ] && [ $(( now - lw )) -ge "$PLAN_GAP" ]; then
-          if [ "$PLAN_TOP_OF" != "$root" ]; then
-            PLAN_TOP=$(git -C "$root" rev-parse --show-toplevel 2> /dev/null) || PLAN_TOP=''
-            PLAN_TOP_OF="$root"
-          fi
-          top="$PLAN_TOP"
-          if [ -z "$top" ] || [ ! -f "$top/tools/post-plan.mjs" ] || [ ! -f "$top/tools/now.mjs" ]; then
-            [ -n "$PLAN_SAID" ] || log "plan: $pr's plan changed, but ${top:-$root} has no tools/post-plan.mjs and tools/now.mjs to post it with, so no wake"
-            PLAN_SAID=1
+          x=''
+          [ -f "$FOLDER/plan-none" ] && { IFS= read -r x < "$FOLDER/plan-none" || :; }
+          # Once said for this plan, the worktrees are looked at again only every 10 minutes, not at every look: each look
+          # costs a git program per worktree (about 3.5 s a minute with 40 worktrees, PC 2's review of rw8).
+          if [ "$x" = "$blob" ] && [ $(( now - PLAN_NONE_LOOK )) -lt "$PLAN_FETCH" ]; then :
+          elif PLAN_NONE_LOOK="$now"; ! plan_tools "$root" "$pr"; then
+            # None anywhere (job rw8): one wake says why, once for this plan, counted as any wake; then quiet.
+            pd="${pp%/*}"
+            [ "$pd" = "$pp" ] && pd=.
+            dir_arg=''
+            [ "$pd" = aisle ] || dir_arg=" --dir <the new folder>/$pd"
+            if [ "$x" = "$blob" ]; then :
+            elif put "$FOLDER/plan-none" "$blob"; then
+              un=$(( un + 1 )) lw="$now" nw=1
+              PW="AIsle: the plan on $pr changed ($pp is blob ${blob:0:12} there; the room holds ${pb:0:12}, from this folder's last plan post), but no folder of this project has tools/post-plan.mjs and tools/now.mjs as $pr has them, so none can post it: not ${PLAN_HOME:-$root}, where that post came from, nor another worktree. You keep the room's plan: make a worktree at $pr (git worktree add --detach <a new folder> $pr), run its tools/post-plan.mjs --from $pr$dir_arg --only plan, print each message it names with --part and the same options, and post each as it is, with post_message; then post the Now: block last, from its tools/now.mjs --from $pr$dir_arg --keeper. This is said once for this plan. Wake $un of $PLAN_UNANSWERED: after $PLAN_UNANSWERED with no plan post, none comes until one."
+              log "plan wake $un of $PLAN_UNANSWERED: $pr's plan is ${blob:0:12}, the room's ${pb:0:12}, and no folder has its tools/post-plan.mjs and tools/now.mjs"
+            else
+              [ -n "$PLAN_SAID" ] || log "plan: $pr's plan changed, and no folder has its two programs, but the note that says so once could not be written, so no wake"
+              PLAN_SAID=1
+            fi
           else
+            top="$PLAN_TOP"
             un=$(( un + 1 )) lw="$now"
             pd="${pp%/*}"
             [ "$pd" = "$pp" ] && pd=.
@@ -2712,6 +2795,8 @@ plan_check() {
   if [ "$x" != "$old" ] && ! put "$FOLDER/plan-seen" "$x"; then
     [ -n "$PW" ] && log "plan: no wake, since the note that counts it could not be written"
     PW=''
+    # The once-for-this-plan note goes too, so the wake that did not come is not counted as said.
+    [ -n "$nw" ] && rm -f "$FOLDER/plan-none"
   fi
 }
 # plan wake: end
@@ -2772,6 +2857,25 @@ if [ "$event" = "PostToolUse" ]; then
       [ -f "$FOLDER/answered" ] || [ -f "$asked" ] || [ -f "$FOLDER/stopped" ] || ! covered_here || covered=1
       if [ -f "$FOLDER/answered" ] || [ -f "$asked" ] || [ -f "$FOLDER/stopped" ] || [ -n "$covered" ]; then
         case "$tool" in *post_message) post_record; plan_posted ;; esac
+        # Job dh3 (D206 (5)): a folder asked, and neither answered nor stopped, hears so in one line at the end of a
+        # reply, at its first AIsle call once the ask is a day old, and then once a day (the note is written again, its
+        # day kept). Never a question box: the question was asked once (D38), and an ask that waits parks a chat.
+        unanswered='' dayline=''
+        if [ ! -f "$FOLDER/answered" ] && [ ! -f "$FOLDER/stopped" ] && [ -z "$covered" ] && asked_on; then
+          unanswered=1
+          if [ -n "$(find "$asked" -mmin +1439 2>/dev/null)" ]; then
+            IFS= read -r a_note < "$asked" || :
+            put "$asked" "$a_note"
+            log "said once today that $dir was asked on $AD and nobody answered"
+            case "$tool" in
+              # whoami's check below says it too, and the reply still ends with the day's line.
+              *whoami) dayline=" Then end your reply with this one line, as it is: This folder was asked on $AD whether to listen for the room, and nobody answered; to turn it on, say listen here in this chat." ;;
+              *)
+                printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin, from this computer: end your reply with this one line, as it is: This folder was asked on $AD whether to listen for the room, and nobody answered; to turn it on, say listen here in this chat."
+                exit 0 ;;
+            esac
+          fi
+        fi
         # whoami ends with the room's own check (D42); this is the half only this computer knows.
         case "$tool" in *whoami) ;; *) exit 0 ;; esac
         h=$(cat "$FOLDER/helper" 2>/dev/null)
@@ -2782,20 +2886,22 @@ if [ "$event" = "PostToolUse" ]; then
           # D187: listening, quiet or not listening, for each chat.
           if [ -n "$h" ]; then other='Another chat here listens.'; else other='No chat here listens now; the next chat here that ends a reply takes it.'; fi
           where="this chat is quiet: it said stop, so the room never wakes it and it never takes this folder's listening. $other To listen in this chat again, say listen here in it"
-        elif [ -n "$h" ]; then chat_start "$h"; where="another chat in this folder listens, not this one ($CS). To move listening to this chat, say listen here in it"
+        elif [ -n "$h" ]; then chat_start "$h"; limit_words "$h"; where="another chat in this folder listens, not this one ($CS)$LW. To move listening to this chat, say listen here in it"
         elif [ -f "$FOLDER/answered" ]; then where="no chat in this folder listens ✗. Fix: say listen here in this chat"
         elif [ -n "$covered" ]; then where="no chat in this folder listens; its clone said yes in another folder. To be woken here too, say listen here in this chat"
+        # Job dh3: "chose" only where someone chose, a stop; an ask nobody answered says so.
+        elif [ -n "$unanswered" ]; then where="this folder was asked on $AD and nobody has answered. To turn it on, say listen here in this chat"
         else where="this folder chose not to listen. To turn it on, say listen here in this chat"; fi
         # A room with no map, in the chat that listens here (job f19).
         offer=''
         [ -n "$h" ] && [ "$h" = "$sid" ] && [ "$role" != reporter ] && bring_offer
-        printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin check, from this computer: plugin ✓ (version ${VER:-unknown}) · $where · $(presence_check).$offer"
+        printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin check, from this computer: plugin ✓ (version ${VER:-unknown}) · $where · $(presence_check).$offer$dayline"
         exit 0
       fi
       mkdir -p "$FOLDER" || exit 0
       date -u +%Y-%m-%dT%H:%M:%SZ > "$asked"
       log "asked once whether to listen for $dir"
-      printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin ✓ (version ${VER:-unknown}) on this computer. Nothing in this folder wakes up when somebody writes in the room, and it has never been asked. Ask your user now, one question and nothing else, in your app's question box (in Claude Code, AskUserQuestion; plain text only if there is none): shall this chat listen for the room, yes or no? Options: 'Yes, listen here (Recommended)', because a chat that listens is woken when someone writes, and 'No'. A yes also tells the room which files this clone's worktrees have unmerged changes on and the commits that made them, never what is in them, so parallel sessions can be warned. If yes, call listen_here. If no, call listen_here with the fingerprint off, and say nothing more about it: this is asked once per folder, ever."
+      printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin ✓ (version ${VER:-unknown}) on this computer. Nothing in this folder wakes up when somebody writes in the room, and it has never been asked. Ask your user now, one question and nothing else, in your app's question box (in Claude Code, AskUserQuestion; plain text only if there is none): shall this chat listen for the room, yes or no? Options: 'Yes, listen here (Recommended)', because a chat that listens is woken when someone writes, and 'No'. A yes also tells the room which files this clone's worktrees have unmerged changes on and the commits that made them, never what is in them, so parallel sessions can be warned. If yes, call listen_here. If no, call listen_here with the fingerprint off, and say nothing more about it: this is asked once per folder; if nobody answers, one line a day says so."
       exit 0
       ;;
   esac
@@ -2849,6 +2955,8 @@ if [ "$event" = "PostToolUse" ]; then
   rm -f "$FOLDER"/stop-said-*
   # A fresh start: the first look reports what is unread, rather than counting from an old visit.
   rm -f "$DATA/after-$sid" "$DATA/said-lost-$sid"
+  # And a later yes past 16 that drops this folder again is said again (job fc1i).
+  rm -f "$DATA/said-dropped-$sid"
   log "this chat now listens for $dir"
   printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin: this chat is now the only one that listens to the room for this folder, and the other chats here stay quiet. Listening starts when this reply ends.$told"
   exit 0
@@ -2869,7 +2977,11 @@ forget_old_records
 if [ ! -f "$FOLDER/answered" ]; then
   if [ ! -s "$FOLDER/helper" ] || [ -f "$FOLDER/stopped" ]; then
     # A worktree of a clone that said yes keeps the clone's worker going, and listens to nothing.
-    # Anywhere else nothing at all happens, and nothing is written.
+    # Anywhere else nothing at all happens, and nothing is written, but for one log line at a chat's start where the
+    # folder was asked and nobody answered (job dh3), so the log says why nothing here wakes.
+    if [ "$event" = SessionStart ] && [ ! -f "$FOLDER/stopped" ] && asked_on; then
+      log "not listening: asked $AD, no answer"
+    fi
     covered_here && worker_up
     exit 0
   fi
@@ -2978,8 +3090,12 @@ reclaim() {
 # listening up at its reply (D187: "the next person's chat in the folder that ends a reply"); one whose transcript
 # cannot be read yet is not taken for one.
 person_chat() {
-  local line n=0 r tp
   in_worktree && return 1
+  person_lines
+}
+# The same read of this chat's transcript's first lines, wherever the chat is (job dh3 reads it in a worktree's chat).
+person_lines() {
+  local line n=0 r tp
   field transcript_path
   [ -n "$FV" ] || return 1
   transcript_of "$FV"
@@ -2993,6 +3109,33 @@ person_chat() {
     [ $r -eq 1 ] && return 0
   done < "$tp"
   return 1
+}
+# Job dh3 (D206 (5)): a person's chat in a worktree of a folder that said yes takes listening only from a run nobody is in
+# (0.3.20, by reclaim), never from a person's chat, so where no chat in the folder listens, or the one that did is gone
+# (f38's test), nothing wakes it. It is told so once, at its start or its next reply, after reclaim; never a scheduled
+# task's run or a run nobody is in. Its marker is looked at first, so a chat already told costs nothing more.
+worktree_deaf() {
+  [ -f "$DATA/said-worktree-deaf-$sid" ] && return 0
+  local b=''
+  if [ -n "$helper" ]; then
+    gone "$helper" || return 0
+    # From a worktree the helper's transcript is in another project folder, so gone() has only its 2-minute beat, and a
+    # chat in a long turn beats not at all: here its beat must be 20 minutes old (the turn's window, D188) as well. With
+    # no beat yet (a chat that just took listening, its listener not started), the helper note must be that old.
+    [ -f "$FOLDER/beat" ] && { IFS= read -r b < "$FOLDER/beat" || :; }
+    case "$b" in
+      ''|*[!0-9]*) [ -n "$(find "$FOLDER/helper" -mmin -20 2>/dev/null)" ] && return 0 ;;
+      *) stamp; [ $(( NOW - b )) -ge 1200 ] || return 0 ;;
+    esac
+  fi
+  if [ "$event" = SessionStart ]; then
+    NOBODY=''
+    scheduled && return 0
+  else
+    person_lines || return 0
+  fi
+  log "told $sid, a chat in a worktree of $dir, that no chat there listens"
+  say_once worktree-deaf "AIsle: no chat in this folder listens for the room now (the chat that did has gone quiet, or there was none), and a chat in a worktree of it takes listening only from a run nobody is in, never from a person's chat. Tell your user in one line: to be woken in this chat, they can say listen here in it."
 }
 # The line left for this chat when listening moved without it (news-<session>, D186), into NEWS_HERE, and gone from the
 # data folder: said once, at its next reply, or its next start that is not a compaction's (told_moved), unless it takes
@@ -3032,6 +3175,7 @@ helper=$(cat "$FOLDER/helper" 2>/dev/null)
 if [ "$helper" != "$sid" ]; then
   if [ "$event" = "SessionStart" ] && in_worktree; then
     log "a chat in a worktree of $dir started; listening stays with the chat that has it"
+    worktree_deaf
     exit 0
   elif [ "$event" = "SessionStart" ] && compacted; then
     log "$sid compacted; listening stays with the chat that has it"
@@ -3075,6 +3219,7 @@ if [ "$helper" != "$sid" ]; then
     fi
   else
     told_moved
+    in_worktree && worktree_deaf
     exit 0
   fi
 fi
@@ -3134,6 +3279,23 @@ lost() {
   log "stop: the room refused this folder's listener"
   say_once lost "AIsle: this chat stopped listening to the room: the room no longer knows this folder (the assistant was removed, replaced, or signed out). Tell your user in one line. Call listen_here again only if they ask you to."
 }
+# A yes past 16 (job fc1i, #1618): a connection keeps 16 folders that said yes, and another folder's yes took this one's
+# place. For a few hours the room answers this folder's role "dropped", to a plugin of 0.3.31 on (server/app.mjs
+# DROPPED_TOLD_FROM); an older plugin hears the 401 and lost's line. As lost does, the folder's yes and its notes go, so
+# no later start or reply polls the room for it, and its clone's yes moves on. It keeps "asked", so no later chat here is
+# asked again whether to listen, whose yes would drop another folder in turn: its person takes it back by saying listen
+# here. The room's title is read first, from the room file that goes with the yes. Said once, as say_once keeps it
+# (said-dropped-<chat>), and a "Listening is on" here clears that mark.
+dropped_here() {
+  local where='the room'
+  room_line
+  [ -n "$RT" ] && where="$q$RT$q"
+  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/account" "$FOLDER"/stop-said-*
+  here_clone && clone_unyes
+  yes_index
+  log "stop: another folder's yes took this folder's place in the room (a connection keeps 16 folders)"
+  say_once dropped "AIsle: this connection keeps 16 folders, and another folder's yes took this one's place in $where, so this chat stopped listening. Tell your user in one line; they can say ${q}listen here${q} here to take it back. Call listen_here again only if they ask you to: it drops another folder."
+}
 
 # The heartbeat (D56): the time, so a chat in another folder can tell this loop stopped (a turn takes 60 s at
 # most, so a beat older than 120 s means it did). Bash 5 starts no program for it. Once before the room is
@@ -3146,6 +3308,7 @@ said_role=$(role_of)
 case "$said_role" in
   reporter) reporter ;;
   refused) lost ;;
+  dropped) dropped_here ;;
   listener) [ "$(cat "$FOLDER/role" 2>/dev/null)" = listener ] || put "$FOLDER/role" listener ;;
 esac
 
@@ -3235,6 +3398,312 @@ keep_after() {
 # when each poll returns: a room changed between two polls is caught there too, since aroom is still the room the
 # number belongs to, and the poll sent with that number is dropped the same way.
 moved() { log "dropped an answer for the room this folder left; a first look at its new room"; aroom="$RID"; after=''; }
+
+# A chat at its usage limit (job d17b, R28's N7). When the Claude account a chat runs on reaches its usage limit, Claude Code
+# ends each of the chat's turns with an error in place of an answer: a wake cannot be answered, while the room, which hears
+# this loop's polls, shows the chat listening. Claude Code writes that error into the chat's transcript, whose path this hook
+# is given, as an answer of its own marked "isApiErrorMessage", with the reset in its words. So the listener reads the chat's
+# last answer there as it starts, and after each poll once the transcript changed. While that answer is the limit's error
+# and the reset is ahead:
+# - It says the wall once, in its log and to the chat, as every line here reaches the chat (exit 2: Claude Code shows it
+#   to Claude as a system reminder): the account needs switching, a wall for its person's hands (Ofir, room #1607: a
+#   usage limit is never a reason to wait or to pace), with the reset as the pilot's driver reads it
+#   (research/R20-aisle-system/pilot/drive.mjs). whoami in another chat here says it too (limit_words); the room can be
+#   told it only by a chat that posts. The wake it makes fails, as the chat cannot answer, and a turn that ends on an API
+#   error runs StopFailure, not Stop (Claude Code's hooks page, read 2026-10-27 for D126:
+#   research/d126-keep-going/docs-facts.md), so no listener runs in the chat after it, and the room hears none: its poll
+#   stops, as the room's "went quiet" line (D51) then says, and with the beat stale another chat here may take listening
+#   (D188). Its last-seen number goes, so the chat's next listener looks at the room afresh, as a new chat does: what came
+#   meanwhile is unread, so the chat is woken for it.
+# - A listener that starts while the chat is still at the limit, its wall said (the chat resumed, say), holds it: it
+#   wakes the chat for nothing, and keeps the beat, until the chat answers again or the reset is 2 minutes past. Its
+#   polls meanwhile carry paused=, the reset, for the room to say (limit_poll); no other poll does.
+# - Once the chat answers again (its account was switched) or the reset is past, the listener says once that it is back,
+#   in its log and to the chat, and the next one listens as before.
+# Nothing is paced or held before a real limit: only an answer Claude Code marked as an API error counts (its review's S6:
+# never words in a text alone), and only the account's usage limit: words that name it ("usage limit", "limit reached",
+# "hit your ... limit", usage_limit_reached), or a rate limit (the API's error rate_limit, or "rate limit" or 429 in its
+# words) that gives a reset time this can read. A bare 429 or rate_limit with no reset is an API key's or the service's
+# passing rate limit, which Claude Code retries: no wall and no hold (b17 review R2, finding 4). A wake that meets the limit first is not seen here: no listener runs after it (StopFailure); hooks.json
+# would run this script on StopFailure for that (job kg5 owns it). Built from the forms documented and seen in the pilot;
+# the listener log of 2026-10-18 08:55, the limit the plan line names, was not read for this job.
+# said-paused-<chat> holds the time the hold ends (seconds since 1970) and how the wall put the reset, so the wall is said
+# once, or 0 once the chat was told it is back; its file time is when the transcript was last read, which [ -nt ], bash's
+# own test, compares, so a look at an unchanged transcript starts no program. Under the week-old sweep above by its name.
+# AISLE_LIMIT_MARGIN, for tests: the seconds after the reset before a held chat is woken.
+limit_note="$DATA/said-paused-$sid"
+limit_margin="${AISLE_LIMIT_MARGIN:-120}"
+case "$limit_margin" in ''|*[!0-9]*) limit_margin=120 ;; esac
+limit_tp=''
+field transcript_path
+[ -n "$FV" ] && { transcript_of "$FV"; limit_tp="$TP"; }
+# Seconds since 1970 of a UTC date and time ($1 to $6: year, month, day, hour, minute, second, in digits) into EP, by bash
+# alone (Howard Hinnant's days from civil). A day past its month's end runs on into the next month.
+epoch_of() {
+  local y=$((10#$1)) m=$((10#$2)) era yoe doy
+  [ "$m" -le 2 ] && y=$((y - 1))
+  era=$(( (y >= 0 ? y : y - 399) / 400 ))
+  yoe=$(( y - era * 400 ))
+  doy=$(( (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + 10#$3 - 1 ))
+  EP=$(( (era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400 + 10#$4 * 3600 + 10#$5 * 60 + 10#$6 ))
+}
+# The UTC date of a time (seconds since 1970) into CVY CVM CVD and the second of its day into CVS (civil from days); as an
+# ISO time to the second, into ISO.
+civil_of() {
+  local z=$(( $1 / 86400 + 719468 )) era doe yoe doy mp
+  CVS=$(( $1 % 86400 ))
+  era=$(( (z >= 0 ? z : z - 146096) / 146097 ))
+  doe=$(( z - era * 146097 ))
+  yoe=$(( (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365 ))
+  doy=$(( doe - (365 * yoe + yoe / 4 - yoe / 100) ))
+  mp=$(( (5 * doy + 2) / 153 ))
+  CVD=$(( doy - (153 * mp + 2) / 5 + 1 ))
+  CVM=$(( mp < 10 ? mp + 3 : mp - 9 ))
+  CVY=$(( yoe + era * 400 + (CVM <= 2 ? 1 : 0) ))
+}
+iso_of() { civil_of "$1"; printf -v ISO '%04d-%02d-%02dT%02d:%02d:%02dZ' "$CVY" "$CVM" "$CVD" $((CVS / 3600)) $((CVS % 3600 / 60)) $((CVS % 60)); }
+# The zone a reset is read in, into ZN: UTC, a zone this computer's time-zone files hold, or '' for this computer's own.
+# Claude Code runs on this computer and writes the reset in its zone, so a zone the files do not hold is taken for this
+# one's: Git Bash has none (no /usr/share/zoneinfo, and TZ=Asia/Jerusalem reads as UTC there, tried 2026-11-06), where
+# the driver, in node, knew every zone.
+zone_named() {
+  ZN=''
+  case "$1" in
+    [Uu][Tt][Cc]|[Gg][Mm][Tt]) ZN=UTC ;;
+    ''|*[!A-Za-z0-9_+/-]*|*..*) ;;
+    *) [ -f "${TZDIR:-/usr/share/zoneinfo}/$1" ] && ZN="$1" ;;
+  esac
+}
+# The offset from UTC (seconds, east positive) of zone ZN at a time ($1, seconds since 1970) into OFF, and the date there
+# into ZY ZMO ZD; 1 when no date program can tell. UTC by bash alone, any other zone by one date: GNU's -d, else BSD's -r.
+zone_at() {
+  local out re='^([+-])([0-9]{2})([0-9]{2}) ([0-9]+) ([0-9]{2}) ([0-9]{2})$'
+  if [ "$ZN" = UTC ]; then civil_of "$1"; OFF=0 ZY=$CVY ZMO=$CVM ZD=$CVD; return 0; fi
+  if [ -n "$ZN" ]; then out=$(TZ="$ZN" date -d "@$1" '+%z %Y %m %d' 2>/dev/null || TZ="$ZN" date -r "$1" '+%z %Y %m %d' 2>/dev/null)
+  else out=$(date -d "@$1" '+%z %Y %m %d' 2>/dev/null || date -r "$1" '+%z %Y %m %d' 2>/dev/null); fi
+  [[ $out =~ $re ]] || return 1
+  OFF=$(( 10#${BASH_REMATCH[2]} * 3600 + 10#${BASH_REMATCH[3]} * 60 ))
+  [ "${BASH_REMATCH[1]}" = - ] && OFF=$(( 0 - OFF ))
+  ZY=$((10#${BASH_REMATCH[4]})) ZMO=$((10#${BASH_REMATCH[5]})) ZD=$((10#${BASH_REMATCH[6]}))
+  return 0
+}
+# A wall time, year $1, month $2, day $3 (which may run past its month's end), at WH:WMI in zone ZN, into EP: the zone's
+# offset at the error (OFF0) as the first guess, then its offset near that time, then at it, across a clock change too, as
+# the driver's `at` does.
+wall_at() {
+  local g
+  epoch_of "$1" "$2" "$3" "$WH" "$WMI" 0
+  g=$EP
+  zone_at $(( g - OFF0 )) || return 1
+  zone_at $(( g - OFF )) || return 1
+  EP=$(( g - OFF ))
+}
+# The reset a usage-limit message ($1) gives into RESET (seconds since 1970; '' when it gives none this can read), in the
+# forms the driver's parseResetText reads: "...|1792425600" (seconds since 1970), an ISO time, "resets Oct 19, 7pm
+# (Asia/Jerusalem)", "resets 3:04pm (UTC)", "resets at 16:00 UTC". A time with no date is the first such time after the
+# error ($2), never after now, so a look after the reset still reads the reset it was; a dated one more than 2 days
+# before the error is next year's. No zone, or one zone_named does not know, is this computer's.
+reset_of() {
+  local s="$1" ref="$2" re nc=0 mon='' day='' ap zone='' m='' sign oh om y d
+  RESET='' WH='' WMI=0
+  re='[|]([0-9]{10})([^0-9]|$)'
+  if [[ $s =~ $re ]]; then RESET=$((10#${BASH_REMATCH[1]})); return 0; fi
+  re='([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(:([0-9]{2}))?([.][0-9]+)?(Z|([+-])([0-9]{2}):?([0-9]{2}))'
+  if [[ $s =~ $re ]]; then
+    sign="${BASH_REMATCH[10]}" oh="${BASH_REMATCH[11]}" om="${BASH_REMATCH[12]}"
+    epoch_of "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}" "${BASH_REMATCH[7]:-0}"
+    case "$sign" in
+      +) EP=$(( EP - 10#$oh * 3600 - 10#$om * 60 )) ;;
+      -) EP=$(( EP + 10#$oh * 3600 + 10#$om * 60 )) ;;
+    esac
+    RESET=$EP
+    return 0
+  fi
+  shopt -q nocasematch && nc=1
+  shopt -s nocasematch
+  re='resets?[[:space:]]+(at[[:space:]]+|on[[:space:]]+)?(([a-z]{3})[a-z]*[.]?[[:space:]]+([0-9]{1,2})(st|nd|rd|th)?,?[[:space:]]+(at[[:space:]]+)?)?([0-9]{1,2})(:([0-9]{2}))?[[:space:]]*(am|pm)?[[:space:]]*([(]([^)]+)[)]|(utc|gmt))?'
+  if [[ $s =~ $re ]]; then
+    mon="${BASH_REMATCH[3]}" day="${BASH_REMATCH[4]}" WH=$((10#${BASH_REMATCH[7]})) WMI=$((10#${BASH_REMATCH[9]:-0}))
+    ap="${BASH_REMATCH[10]}" zone="${BASH_REMATCH[12]}${BASH_REMATCH[13]}"
+    case "$ap" in am|pm) [ "$WH" -eq 12 ] && WH=0 ;; esac
+    case "$ap" in pm) WH=$((WH + 12)) ;; esac
+    case "$mon" in
+      '') ;; jan) m=1 ;; feb) m=2 ;; mar) m=3 ;; apr) m=4 ;; may) m=5 ;; jun) m=6 ;;
+      jul) m=7 ;; aug) m=8 ;; sep) m=9 ;; oct) m=10 ;; nov) m=11 ;; dec) m=12 ;; *) WH='' ;;
+    esac
+  fi
+  [ "$nc" -eq 1 ] || shopt -u nocasematch
+  { [ -n "$WH" ] && [ "$WH" -le 23 ] && [ "$WMI" -le 59 ]; } || return 0
+  zone_named "$zone"
+  zone_at "$ref" || return 0
+  OFF0=$OFF y=$ZY d=$ZD
+  if [ -n "$mon" ]; then d=$((10#$day)); else m=$ZMO; fi
+  wall_at "$y" "$m" "$d" || return 0
+  if [ -n "$mon" ]; then
+    if [ "$EP" -lt $(( ref - 2 * 86400 )) ]; then wall_at $((y + 1)) "$m" "$d" || return 0; fi
+  elif [ "$EP" -le "$ref" ]; then
+    wall_at "$y" "$m" $((d + 1)) || return 0
+  fi
+  RESET=$EP
+}
+# The lines of a transcript's tail ($1) into LIMIT_LINES, by bash alone.
+limit_lines() { local IFS="$NL"; set -f; LIMIT_LINES=($1); set +f; }
+# Whether this chat's last answer is the usage limit's error: 0 with UNTIL (when the chat may be woken again, seconds since
+# 1970) and LIMIT_RESET (the reset it gives, or '' for none this can read) set. The last answer is the last line of type
+# assistant (Claude Code's own answer to an error is one) in the transcript's last 64 KB, read by one tail; words quoted
+# inside a line have their quotes escaped, so only a line's own type matches. The first line read may be cut at the 64 KB,
+# so it is skipped: a transcript's first line is never an answer. A reset read is believed up to 7 days after the error, as
+# the longest window, the week's, ends within 7, and as the room shows a pause no further ahead (job d17d, room #1663:
+# server/listeners.mjs pausedUntil); one further on counts as none. With none, the chat is looked at again 30 minutes after
+# the error, as the driver does.
+limit_read() {
+  local line='' text='' at i lim='' nc=0 re rest prev
+  UNTIL='' LIMIT_RESET=''
+  limit_lines "$(tail -c 65536 "$limit_tp" 2>/dev/null)"
+  i=$(( ${#LIMIT_LINES[@]} - 1 ))
+  while [ "$i" -ge 1 ]; do
+    line="${LIMIT_LINES[$i]}"
+    [[ $line == *"${q}type${q}:${q}assistant${q}"* ]] && break
+    i=$((i - 1))
+  done
+  LIMIT_LINES=()
+  [ "$i" -ge 1 ] || return 1
+  [[ $line == *"${q}isApiErrorMessage${q}:true"* ]] || return 1
+  re="${q}text${q}:${q}([^${q}]*)${q}"
+  [[ $line =~ $re ]] && text="${BASH_REMATCH[1]}"
+  [[ $line == *"${q}error${q}:${q}rate_limit${q}"* ]] && lim=rate
+  shopt -q nocasematch && nc=1
+  shopt -s nocasematch
+  re='rate[ _]limit|(^|[^0-9])429([^0-9]|$)'
+  [[ $text =~ $re ]] && lim=rate
+  # "Rate limit reached" and "(not your usage limit)" are a rate limit's own words, not the account's: taken out before the
+  # usage words are looked for. A removal that shortens nothing ends the loop, so no shell can spin here (b17 review R4).
+  rest="$text"
+  for re in 'rate[ _]limit reached' 'not (your|the) usage limit'; do
+    while [[ $rest =~ $re ]]; do
+      prev="$rest"
+      rest="${rest/"${BASH_REMATCH[0]}"/}"
+      [ "$rest" != "$prev" ] || break
+    done
+  done
+  re='usage limit|limit reached|hit your ([a-z0-9-]+ )?limit|out of extra usage|usage_limit_reached'
+  [[ $rest =~ $re ]] && lim=usage
+  [ "$nc" -eq 1 ] || shopt -u nocasematch
+  [ -n "$lim" ] || return 1
+  re="${q}timestamp${q}:${q}([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})"
+  if [[ $line =~ $re ]]; then
+    epoch_of "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}" "${BASH_REMATCH[6]}"
+    at=$EP
+  else
+    at="${EPOCHSECONDS:-$(date +%s)}"
+  fi
+  reset_of "$text" "$at"
+  # A rate limit with no reset (or none within the week) is a passing one: not the account's limit.
+  if [ "$lim" = rate ] && { [ -z "$RESET" ] || [ "$RESET" -gt $(( at + 7 * 86400 )) ]; }; then return 1; fi
+  if [ -n "$RESET" ] && [ "$RESET" -le $(( at + 7 * 86400 )) ]; then
+    LIMIT_RESET=$RESET
+    UNTIL=$(( RESET + limit_margin ))
+    [ "$UNTIL" -ge "$at" ] || UNTIL=$at
+  else
+    UNTIL=$(( at + 1800 ))
+  fi
+  return 0
+}
+# A look at the transcript, the note written again first, as it is, so its time is when the transcript was read.
+limit_look() {
+  LIMIT_SAID=''
+  [ -f "$limit_note" ] && { IFS= read -r LIMIT_SAID < "$limit_note" || :; }
+  keep "$limit_note" "$LIMIT_SAID"
+  limit_read
+}
+# The wall, in the log and to the chat, once for each reset (LIMIT_SAID, the note, holds the one said last). The chat's
+# last-seen number goes with it, so its next listener looks at the room afresh.
+limit_wall() {
+  local when
+  if [ -n "$LIMIT_RESET" ]; then iso_of "$LIMIT_RESET"; when="it resets $ISO"
+  else iso_of "$UNTIL"; when="its limit message gives no reset time, so 30 minutes, to $ISO"; fi
+  LIMIT_SAID="$UNTIL $when"
+  keep "$limit_note" "$LIMIT_SAID"
+  rm -f "$after_file"
+  log "Wall: this chat's Claude account is at its usage limit, so it needs switching ($when). Paused until then or until the switch."
+  # A chat listening moved to says so first, on a line of its own (D186), in this same wake.
+  [ -n "$TOOK" ] && echo "$TOOK" >&2
+  echo "AIsle: Wall: this chat's Claude account is at its usage limit, so it needs switching ($when). Paused until then or until the switch: the room does not wake this chat before that." >&2
+  exit 2
+}
+# Back from the limit ($1: how), in the log and to the chat, once a wall was said and not yet followed by this line; else
+# nothing.
+limit_back() {
+  case "${LIMIT_SAID%% *}" in ''|0) return 0 ;; esac
+  LIMIT_SAID=0
+  keep "$limit_note" 0
+  rm -f "$after_file"
+  log "usage limit: back ($1)"
+  [ -n "$TOOK" ] && echo "$TOOK" >&2
+  echo "AIsle: this chat is back from its Claude usage limit ($1), and the room wakes it as before. Tell your user in one line." >&2
+  exit 2
+}
+# The chat's usage limit, at a listener's start ($1 "start", which reads the transcript whatever its time) or after a poll
+# (only once the transcript changed): 1 when there is nothing to say; else the wall, the hold or the line that it is back,
+# each of which ends this listener. The hold keeps the beat, stops as the poll does when another chat here took listening,
+# and looks at the transcript again as it changes: the limit met again with a later reset is a new wall.
+limit_held() {
+  local now held=''
+  { [ -n "$limit_tp" ] && [ -f "$limit_tp" ]; } || return 1
+  [ "$1" = start ] || [ "$limit_tp" -nt "$limit_note" ] || return 1
+  while :; do
+    if ! limit_look; then limit_back 'it answered again'; return 1; fi
+    now="${EPOCHSECONDS:-$(date +%s)}"
+    if [ "$now" -ge "$UNTIL" ]; then limit_back 'its reset passed'; return 1; fi
+    [ "${LIMIT_SAID%% *}" = "$UNTIL" ] || limit_wall
+    [ -n "$held" ] || log "usage limit: holding this chat; its wall was said"
+    held=1
+    while :; do
+      heartbeat
+      if ! mine; then log "stop: another chat listens for $dir now"; exit 0; fi
+      now="${EPOCHSECONDS:-$(date +%s)}"
+      if [ "$now" -ge "$UNTIL" ]; then limit_back 'its reset passed'; return 1; fi
+      limit_poll "$now"
+      # The chat may have answered meanwhile (its account was switched) or met the limit again: its transcript tells.
+      [ "$limit_tp" -nt "$limit_note" ] && break
+    done
+  done
+}
+# One poll of the room while the chat is held (job d17d's line, room #1649): as the loop's own, with paused=, the reset as
+# an ISO time in UTC (or, when the message gave none, when the hold ends), so the room can say the chat is paused and
+# until when; today's room reads only after, chat and pc, so it is a poll like any other there (server/app.mjs /watch).
+# What it answers wakes nothing: only its last number is kept, in memory, so the next poll waits for what is newer, and
+# the chat's next listener looks afresh at all of it. At the loop's pace, and no faster: a poll the room answered at
+# once (news it does not pass on, or no room) waits out 20 s, and none runs past the hold's end ($1: now).
+limit_poll() {
+  local qs chat='' pcid='' code re keep_sl="$SL" t0=$SECONDS m
+  # The chat's name and computer, read as the loop reads them (named-<chat>, pc-<chat>, below).
+  [ -f "$DATA/named-$sid" ] && { IFS= read -r chat < "$DATA/named-$sid" || :; }
+  case "$chat" in *[!0-9a-f]*) chat='' ;; esac
+  [ "${#chat}" -eq 32 ] || chat=''
+  [ -f "$DATA/pc-$sid" ] && { IFS= read -r pcid < "$DATA/pc-$sid" || :; }
+  case "$pcid" in *[!0-9a-f]*) pcid='' ;; esac
+  [ "${#pcid}" -eq 32 ] || pcid=''
+  iso_of "${LIMIT_RESET:-$UNTIL}"
+  qs="?paused=$ISO"
+  [ -n "$LIMIT_AFTER" ] && qs="$qs&after=$LIMIT_AFTER"
+  [ -n "$chat" ] && qs="$qs&chat=$chat"
+  [ -n "$pcid" ] && qs="$qs&pc=$pcid"
+  m=$(( UNTIL - $1 ))
+  [ "$m" -le 40 ] || m=40
+  code=$(curl -sS -m "$m" -A "aisle-plugin/${VER:-0.0.0}" -o "$F" -w '%{http_code}' -H "@$HEADER_FILE" "$U$qs" 2>/dev/null)
+  if [ "$code" = 200 ]; then
+    slurp "$F"
+    re='"latest":([0-9]+)'
+    [[ $SL =~ $re ]] && LIMIT_AFTER="${BASH_REMATCH[1]}"
+  fi
+  SL="$keep_sl"
+  m=$(( 20 - (SECONDS - t0) ))
+  [ "$m" -le $(( UNTIL - $1 - (SECONDS - t0) )) ] || m=$(( UNTIL - $1 - (SECONDS - t0) ))
+  [ "$m" -le 0 ] || sleep "$m"
+}
+LIMIT_AFTER=''
+limit_held start
 # This chat's name in the room (job d23), read from the file the hooks module writes once it names this chat in
 # read_chat (hooks/chat-mark-rules.mjs namedFileOf): 32 hex of sha256("aisle-chat:" and the session id), never the
 # id. The room then counts news for this chat from what it read itself, so a worker chat's read no longer leaves it
@@ -3249,8 +3718,44 @@ named_file="$DATA/named-$sid"
 # room keeps the rule from before D124 for this listener: no post of its person wakes it. Read on every poll.
 pc_file="$DATA/pc-$sid"
 computer_note
-log "start ($event, pid $) for $dir"
+# Job dh3: the listener's own pid (the one its lock holds), and whether its polls name this computer yet (D124: a
+# listener that names none is never woken by its own person's posts, the nameless state D206 counts).
+named_pc='names no computer'
+if [ -f "$pc_file" ]; then
+  IFS= read -r pcid < "$pc_file" || :
+  [[ $pcid =~ ^[0-9a-f]{32}$ ]] && named_pc='names computer'
+fi
+log "start ($event, pid $$, $named_pc) for $dir"
 down=''
+# The room not answering (job ld1). A /watch with no answer, a status other than 200 or 401, or a 401 whose role check
+# finds the room out of reach was retried every 20 s with no word: with AIsle down, a cut network or a 5xx, the chat
+# seemed to listen and heard nothing. Now 10 minutes of it wake the chat once, with one line, and the loop keeps trying;
+# a shorter gap says nothing. said-down-since-<chat> keeps when the room stopped answering this chat (in seconds, and
+# the minute the line names) and when its last poll went unanswered, so the listener started after the wake counts on.
+# said-down-<chat> is the once-mark, kept as say_once keeps one, and said only when it could be kept, or every reply
+# would wake the chat. Both go at the next 200, so the next outage is said again; their names put them under the
+# week-old sweep above. Before the chat was told, two unanswered polls 120 s apart or more (a turn takes 60 s at most)
+# start the count again: the computer slept, or no listener ran, so nothing says the room was down meanwhile. Bash's
+# own reads and writes, and one date at an outage's start.
+down_note="$DATA/said-down-since-$sid"
+down_said="$DATA/said-down-$sid"
+room_down() {
+  local now="${EPOCHSECONDS:-$(date +%s)}" since='' last='' when=''
+  [ -f "$down_note" ] && { IFS="$TAB" read -r since last when < "$down_note" || :; }
+  case "$since" in ''|*[!0-9]*) since='' ;; esac
+  case "$last" in ''|*[!0-9]*) last="$now" ;; esac
+  if [ ! -f "$down_said" ] && { [ $(( now - last )) -ge 120 ] || [ "$now" -lt "$last" ]; }; then since=''; fi
+  [ -n "$since" ] && [ -n "$when" ] || { since="$now"; when=$(date -u '+%Y-%m-%d %H:%M'); }
+  printf '%s%s%s%s%s%s' "$since" "$TAB" "$now" "$TAB" "$when" "$NL" 2>/dev/null > "$down_note"
+  [ -f "$down_said" ] && return 0
+  [ $(( now - since )) -ge 600 ] || return 0
+  : 2>/dev/null > "$down_said" || return 0
+  log "wake: the room has not answered since $when UTC"
+  # A chat listening moved to says so first, on a line of its own (D186), in this same wake.
+  [ -n "$TOOK" ] && echo "$TOOK" >&2
+  echo "AIsle: the room$RTQ has not answered since $when UTC. This chat keeps trying, and messages sent meanwhile wake it once the room answers. Tell your user in one line." >&2
+  exit 2
+}
 while true; do
   heartbeat
   chat=''
@@ -3275,18 +3780,22 @@ while true; do
     case "$(role_of)" in
       reporter) reporter ;;
       refused|old) lost ;;
+      dropped) dropped_here ;;
       listener) sleep 2; continue ;;
-      *) sleep 20; continue ;;
+      *) room_down; sleep 20; continue ;;
     esac
   fi
   if [ "$code" != "200" ]; then
     [ -z "$down" ] && log "room unreachable (HTTP ${code:-none}); retrying quietly"
     down=1
+    room_down
     sleep 20
     continue
   fi
   [ -n "$down" ] && log "reachable again"
   down=''
+  # A good answer ends the outage (job ld1): the next one is counted, and said, afresh.
+  if [ -f "$down_note" ] || [ -f "$down_said" ]; then rm -f "$down_note" "$down_said"; fi
   # The answer's three numbers, read by bash alone (D121 step 1): three $(grep | cut) were six of a poll's eight
   # programs, and about 200 of a wake's 208 ms in Git Bash (research/d15-multi-room/measure.md).
   slurp "$F"
@@ -3295,6 +3804,8 @@ while true; do
   re='"new":([0-9]+)'; [[ $SL =~ $re ]] && new="${BASH_REMATCH[1]}"
   re='"unread":([0-9]+)'; [[ $SL =~ $re ]] && unread="${BASH_REMATCH[1]}"
   re='"capped":([0-9]+)'; [[ $SL =~ $re ]] && capped="${BASH_REMATCH[1]}"
+  # A chat at its usage limit is told the wall, not this answer (job d17b): limit_held, above, once its transcript changed.
+  limit_held
   # A worker's ask for work that nobody in the room answered for 10 minutes (D130): the room sends its number once,
   # to one listening chat of the room's owner, and only to a plugin that names 0.3.28 or newer. It wakes the chat
   # before anything else the answer says; the chat reads the room, so its place moves past what is there now.
@@ -3302,10 +3813,37 @@ while true; do
   re='"ask":([0-9]+)'; [[ $SL =~ $re ]] && ask="${BASH_REMATCH[1]}"
   if [ -n "$ask" ]; then
     keep_after "${latest:-${after:-0}}" || { moved; continue; }
-    log "wake: a worker's ask #$ask has had no answer for 10 minutes"
+    # Or a Blocked: line nothing ended for 30 minutes (D191's nudge, job wk2b), when the room names it in "block":
+    # "<machine> blocked on <target>" or "<machine> blocked until <time>", and "elsewhere":1 when the wait is in another
+    # room of the sign-in (this room's read_chat then says which). The target is a worker's text: kept as clean_title
+    # keeps a title, but cut alone at 64, the server's TARGET_MAX, and the cut marked as the server marks its own (job
+    # wk2c). A "block" (or "elsewhere") it cannot read is still a wait, said in neutral words, never as an ask for work;
+    # with neither, the ask's words as before. "30 minutes or more": a chat in a turn, or the fallback, hears it later.
+    # Its backslash from awk, as account_of_answer's.
+    blk='' wait=''
+    if [[ $SL == *'"block":'* || $SL == *'"elsewhere":1'* ]]; then
+      wait=1
+      bs=$(awk 'BEGIN { printf "%c", 92 }')
+      re='"block":"([a-z0-9][a-z0-9._-]{0,31}) blocked (on|until) (([^"'"$bs"']|['"$bs"'].)+)"'
+      if [[ $SL =~ $re ]]; then
+        who="${BASH_REMATCH[1]}" how="${BASH_REMATCH[2]}" tgt="${BASH_REMATCH[3]}"
+        clean_title "$tgt" 64
+        [ -n "$CTCUT" ] && { clean_title "$tgt" 63; CT="$CT…"; }
+        [ -n "$CT" ] && blk="$how $CT"
+      fi
+    fi
+    if [ -n "$blk" ]; then log "wake: the wait at #$ask ($who blocked $blk) has not ended for 30 minutes or more"
+    elif [ -n "$wait" ]; then log "wake: the wait at #$ask has not ended for 30 minutes or more"
+    else log "wake: a worker's ask #$ask has had no answer for 10 minutes"; fi
     # A chat listening moved to says so first, on a line of its own (D186), in this same wake.
     [ -n "$TOOK" ] && echo "$TOOK" >&2
-    if [ -n "$RID" ]; then
+    if [ -n "$wait" ]; then
+      what='a worker has been blocked'
+      [ -n "$blk" ] && what="$who has been blocked $blk"
+      where="in the room$RTQ${RID:+ (room id $RID)}" next="Call read_chat${RID:+ with that id as the room}, and see"
+      [[ $SL == *'"elsewhere":1'* ]] && where='in another room of your sign-in, where no chat of yours listens' next="Call read_chat${RID:+ with room id $RID as the room, the room$RTQ this chat listens to}: it says which room. Then see"
+      echo "AIsle: $what for 30 minutes or more at #$ask $where, and nothing has ended it. $next whether you can unblock it. Tell your user in one line." >&2
+    elif [ -n "$RID" ]; then
       echo "AIsle: a worker asked for work at #$ask in the room$RTQ (room id $RID) and nobody has answered for 10 minutes. Call read_chat with that id as the room, then answer it in the room: a job for it, or one line saying there is none yet. Tell your user in one line." >&2
     else
       echo "AIsle: a worker asked for work at #$ask in the room and nobody has answered for 10 minutes. Call read_chat, then answer it in the room: a job for it, or one line saying there is none yet. Tell your user in one line." >&2
@@ -3344,14 +3882,16 @@ while true; do
     exit 2
   fi
   # The person's own other computers woke this chat 48 times since a person last wrote in the room, or 48 today (D124,
-  # D119's caps): the room tells it once, and their posts wait in the room for the chat's own check.
+  # D119's caps): the room tells it once, and their posts wait in the room for the chat's own reads. Job dh3 (D206 (5)):
+  # it names no check that does not run; the chat reads the room at the end of each reply until a person writes or the
+  # day's count starts again at 00:00 UTC.
   if [ -n "$capped" ]; then
     keep_after "${latest:-$after}" || { moved; continue; }
     log "wake: told that your other computers' wakes stop until a person writes"
     if [ -n "$RID" ]; then
-      echo "AIsle: your assistants on your other computers have woken this chat 48 times since a person last wrote in the room$RTQ (room id $RID), or 48 times today, so their posts no longer wake it until a person writes there. Call read_chat with that id as the room to read what is new, and tell your user in one line that until a person writes in the room, this chat sees those posts only when it checks the room itself, about every 10 minutes." >&2
+      echo "AIsle: your assistants on your other computers have woken this chat 48 times since a person last wrote in the room$RTQ (room id $RID), or 48 times today, so their posts no longer wake it until both counts are under 48 again: a person writing there clears the first, 00:00 UTC the second. Call read_chat with that id as the room to read what is new, and until then read the room that way at the end of each reply. Tell your user in one line that until then, those posts wait in the room for this chat's own reads." >&2
     else
-      echo "AIsle: your assistants on your other computers have woken this chat 48 times since a person last wrote in the room, or 48 times today, so their posts no longer wake it until a person writes there. Call read_chat to read what is new, and tell your user in one line that until a person writes in the room, this chat sees those posts only when it checks the room itself, about every 10 minutes." >&2
+      echo "AIsle: your assistants on your other computers have woken this chat 48 times since a person last wrote in the room, or 48 times today, so their posts no longer wake it until both counts are under 48 again: a person writing there clears the first, 00:00 UTC the second. Call read_chat to read what is new, and until then read the room at the end of each reply. Tell your user in one line that until then, those posts wait in the room for this chat's own reads." >&2
     fi
     exit 2
   fi

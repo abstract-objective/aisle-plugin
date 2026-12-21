@@ -47,6 +47,16 @@ export function planFiles(planPath = 'aisle/PLAN.md') {
   const at = (x) => [d, x].filter(Boolean).join('/');
   return { files: [planPath, at('GATE.md')], folders: [at('frames')] };
 }
+/** The plan's archive beside it (D192, job pl9): aisle/PLAN.md → aisle/PLAN-DONE.md (tools/plan-load.mjs doneFileOf). */
+export const doneFileOf = (file) => String(file).replace(/(\.md)?$/i, '-DONE.md');
+/**
+ * The files the gate keeps from a worker (job pl9c): planFiles's, with the plan's archive right after the plan, since the
+ * done jobs moved there are the plan's still. The copy above stays oversee.mjs's, which names no archive yet (job pl9b).
+ */
+export function gatePlanFiles(planPath = 'aisle/PLAN.md') {
+  const { files, folders } = planFiles(planPath);
+  return { files: [files[0], doneFileOf(planPath), ...files.slice(1)], folders };
+}
 
 const GLOB = /[*?[\]{}]/;
 /** A glob as owns writes it → a RegExp over a whole path (oversee.mjs globRegExp). */
@@ -509,7 +519,7 @@ function gateFileHit(word, del, ctx, cwd) {
   if (!at.inside) return null;
   const low = (x) => (at.windows ? x.toLowerCase() : x);
   const rel = low(at.rel);
-  const { files, folders } = planFiles(ctx.state.planPath || 'aisle/PLAN.md');
+  const { files, folders } = gatePlanFiles(ctx.state.planPath || 'aisle/PLAN.md');
   const re = GLOB.test(rel) ? globRegExp(rel) : null;
   const is = (x) => (re ? re.test(x) : rel === x);
   if (!re && JOB_FILE_RE.test(rel)) return { what: at.rel, job: true };
@@ -619,6 +629,10 @@ const READ = {
   },
   stop: (s) => { const m = /(\d+)\s*minutes?/i.exec(String(s)); return { minutes: m ? Number(m[1]) : 10 }; },
   text: (s) => String(s).trim(),
+  // D126's keep lines 25 to 28 (job kg4): "3 blocks or 1,500,000 tokens", "40 blocks", "10,000,000 tokens in 5 hours".
+  keepNoProgress: (s) => { const m = /^([\d,]+)\s*blocks?\s+or\s+([\d,]+)\s*tokens\b/i.exec(String(s).trim()); return m && whole(m[1]) !== undefined && whole(m[2]) !== undefined ? { blocks: whole(m[1]), tokens: whole(m[2]) } : undefined; },
+  keepBlocks: (s) => { const m = /^([\d,]+)\s*blocks?\b/i.exec(String(s).trim()); return m && whole(m[1]) !== undefined ? { blocks: whole(m[1]) } : undefined; },
+  keepWindow: (s) => { const m = /^([\d,]+)\s*tokens\s+in\s+(\d+)\s*hours?\b/i.exec(String(s).trim()); return m && whole(m[1]) !== undefined && Number(m[2]) > 0 ? { tokens: whole(m[1]), hours: Number(m[2]) } : undefined; },
 };
 
 /**
@@ -1081,7 +1095,7 @@ export const RULES = Object.freeze([
             if (!hit) continue;
             const did = `${t.verb === '>' ? `> ${cut(t.path, 40)}` : `${t.verb} ${cut(t.path, 40)}`} ${t.del ? 'deletes' : 'writes'}`;
             if (hit.job) return say(`${did} ${hit.what}, the gate's own record of job ${id}`, 'plan file: a worker never writes its .aisle-job', 'leave it; the foreman writes it');
-            const { files, folders } = planFiles(state.planPath || 'aisle/PLAN.md');
+            const { files, folders } = gatePlanFiles(state.planPath || 'aisle/PLAN.md');
             return say(`${did} ${hit.what}, the plan's own file, which no worker writes`, `plan file: ${[...files, ...folders.map((f) => `${f}/`)].join(', ')}`, 'write the change you need in RESUME.md as "Plan: <change>"; the keeper writes the plan');
           }
         }
@@ -1090,7 +1104,7 @@ export const RULES = Object.freeze([
       const at = placePath(toolPath(event), { root: rootOf(ctx), cwd: event.cwd });
       if (!at.inside) return ALLOW;
       const rel = at.windows ? at.rel.toLowerCase() : at.rel;
-      const { files, folders } = planFiles(state.planPath || 'aisle/PLAN.md');
+      const { files, folders } = gatePlanFiles(state.planPath || 'aisle/PLAN.md');
       const low = (x) => (at.windows ? x.toLowerCase() : x);
       if (/^\.aisle-job(\..*)?$/i.test(rel)) return say(`${at.rel} is the gate's own record of job ${id}`, 'plan file: a worker never writes its .aisle-job', 'leave it; the foreman writes it');
       if (files.map(low).includes(rel) || folders.map(low).some((f) => rel === f || rel.startsWith(`${f}/`))) {
@@ -1106,11 +1120,16 @@ export const RULES = Object.freeze([
       const { event, state, say } = ctx;
       const at = placePath(toolPath(event), { root: rootOf(ctx), cwd: event.cwd });
       const plan = state.planPath || 'aisle/PLAN.md';
-      if (!at.inside || (at.windows ? at.rel.toLowerCase() !== plan.toLowerCase() : at.rel !== plan)) return ALLOW;
-      if (typeof state.planBefore !== 'string') throw new Error('the gate was not given the plan as it is before the edit');
-      const after = textAfterEdit(state.planBefore, event.tool_name, event.tool_input || {});
+      // Job pl9c (D192): the plan's archive is the plan's too. An edit of it reads the archive as it was (`doneBefore`),
+      // and a job the plan had done already (`planBefore`, when given) is moved there, not turned done.
+      const is = (p) => (at.windows ? at.rel.toLowerCase() === p.toLowerCase() : at.rel === p);
+      if (!at.inside || (!is(plan) && !is(doneFileOf(plan)))) return ALLOW;
+      const archive = !is(plan);
+      const before = archive ? state.doneBefore : state.planBefore;
+      if (typeof before !== 'string') throw new Error(`the gate was not given the ${archive ? 'archive' : 'plan'} as it is before the edit`);
+      const after = textAfterEdit(before, event.tool_name, event.tool_input || {});
       if (after === null) return ALLOW;
-      const ids = doneWithoutEvidence(state.planBefore, after);
+      const ids = doneWithoutEvidence(archive && typeof state.planBefore === 'string' ? `${state.planBefore}\n${before}` : before, after);
       return ids.length ? say(`${ids.length === 1 ? 'job' : 'jobs'} ${cut(ids.join(', '), 60)} would turn done with no evidence`, 'evidence: commit, test, log, live, seen or file', 'add the evidence item, or leave the status as it is') : ALLOW;
     },
   },
@@ -1133,7 +1152,17 @@ export const RULES = Object.freeze([
 
 /** The values a rule reads that are not rules themselves. */
 export const VALUES = Object.freeze([Object.freeze({ key: 'price', gateName: 'price per million tokens', line: 12, read: 'price', value: null })]);
-const BY_NAME = new Map([...RULES, ...VALUES].map((d) => [d.gateName, d]));
+/**
+ * D126's keep rule in GATE.md, lines 25 to 28, written by the keeper (job kg4). Not RULES: gate() never runs them, and a
+ * file without them is no problem (their values are KEEP_LIMITS). keepStop (section 10) takes them through keepLimitsOf.
+ */
+export const KEEP_RULES = Object.freeze([
+  { key: 'keepGoing', gateName: 'keep going', line: 25, read: 'text', value: '' },
+  { key: 'keepNoProgress', gateName: 'keep without progress', line: 26, read: 'keepNoProgress', value: { blocks: 3, tokens: 1500000 } },
+  { key: 'keepPerJob', gateName: 'keep per job', line: 27, read: 'keepBlocks', value: { blocks: 40 } },
+  { key: 'keepPerChat', gateName: 'keep per chat', line: 28, read: 'keepWindow', value: { tokens: 10000000, hours: 5 } },
+].map((d) => Object.freeze(d)));
+const BY_NAME = new Map([...RULES, ...VALUES, ...KEEP_RULES].map((d) => [d.gateName, d]));
 const BY_KEY = new Map(RULES.map((r) => [r.key, r]));
 
 // ---- 8. Running the rules -------------------------------------------------------------------------------------------
@@ -1262,8 +1291,9 @@ export function editLine({ event = {}, job = null, state = {} } = {}) {
 // the choices design.md left open are in research/d126-keep-going/kg2-notes.md. Not one of RULES: it has its own entry
 // point, keepStop(), since every gate rule allows at once with no .aisle-job, and this one acts on any known goal (3a).
 // The caller (job kg4, with kg9's goal lookups) reads the files, the clock and the transcript and passes what it found;
-// nothing here reads them. GATE.md lines 25 to 28 are written by the keeper in kg4; until then the numbers below hold.
-// Inert: the hook's runner (section 12) does not call it; job kg4 wires it.
+// nothing here reads them. GATE.md lines 25 to 28, written by the keeper (kg4), are read by parseGate (KEEP_RULES) and
+// passed in by keepLimitsOf; a file without them keeps the numbers below.
+// Wired by job kg4 in its own runner, plugins/aisle/hooks/keep-hook.mjs; the gate's runner (section 12) does not call it.
 
 /** The lines of aisle/GATE.md the keep rule's answers name (kg4 writes them after line 24). */
 export const KEEP_LINES = Object.freeze({ keep: 25, noProgress: 26, perJob: 27, perChat: 28 });
@@ -1275,6 +1305,16 @@ export const WALL_KINDS = Object.freeze(['hands', 'money', 'consent', 'irreversi
 export const LIMIT_PHRASES = Object.freeze(['stop', 'pause', 'hold on', 'wait', 'only part', 'and stop', 'until i say', 'don\'t continue', 'do not continue', 'dont continue', 'that\'s all', 'that is all', 'thats all']);
 /** The proof tools/oversee.mjs --dry-run --proof writes at the worktree's root (job kg3). */
 export const PROOF_FILE = '.aisle-job.proof';
+/** parseGate()'s answer → keepStop's `limits`, from GATE.md lines 25 to 28 where the file has them, else KEEP_LIMITS. */
+export function keepLimitsOf(gate) {
+  const r = gate?.rules || {};
+  const out = { ...KEEP_LIMITS };
+  const v = (key) => (r[key] && !r[key].retired ? r[key].value : null);
+  if (v('keepNoProgress')) Object.assign(out, { blocksNoProgress: v('keepNoProgress').blocks, tokensNoProgress: v('keepNoProgress').tokens });
+  if (v('keepPerJob')) out.blocksPerJob = v('keepPerJob').blocks;
+  if (v('keepPerChat')) Object.assign(out, { tokensPerWindow: v('keepPerChat').tokens, windowMinutes: v('keepPerChat').hours * 60 });
+  return out;
+}
 
 // -- SHA-256 and HMAC-SHA256, written out: the rules import nothing, not even a node: module (test/gate.test.mjs).
 const K256 = new Uint32Array([
@@ -1596,29 +1636,111 @@ export function personLimit({ records = [], transcript = [], room = null, key = 
 
 const WALL_LINE = /^\s*Wall:\s*(\S+)\s+([A-Za-z-]+)\s*:\s*(\S.*)$/gim;
 const NEED_LINE = /^\s*Need:\s*(\S+)\s+(\S+)\s+(\S.*)$/gim;
+const ANY_WALL_LINE = /^\s*Wall:\s*(\S.*)$/gim;
+
+// Job ub1b. Ofir's rule (room #1607, job ub1): "A usage or token limit is never a wall, nor a reason to stop, pace, hold
+// work or wait for a reset." When a Claude account runs low the assistant posts one line, "Wall: Claude account N needs
+// switching (X% used)", and keeps working until it really stops. PC 4 found (#1620, #1626) that the same words on a
+// headless worker's `Wall: <own id> hands: <step>` line ended its hold. They no longer do: the line may still be posted,
+// and the hold stays. The words are read narrowly, so a real wall's step (a sign-in, a credential to type, a payment, a
+// console step, someone's consent, a new account to create) still ends the hold. Three readings, each one clause at most:
+//   1. a limit of the assistant's own use, named: a usage, token, rate, weekly, 5-hour or session limit (cap, quota,
+//      allowance), a token budget, extra usage, "rate limited", usage or tokens or quota reached, hit, exhausted, used up
+//      or left, out of tokens, hit your limit, a reset to wait for or one at a time ("resets 7pm", "resets in 2h"), a share
+//      used beside weekly, usage, tokens, 5-hour, session or Claude ("95% of the weekly limit", "Claude at 91%");
+//   2. a Claude account (Claude, claude.ai or Anthropic, or one by its AIsle number, "account 3") with a switch, swap or
+//      rotation, or with a share used ("Claude account 3 needs switching (95% used)");
+//   3. a switch of accounts with no other service named beside the word "account": "switch accounts", "swap to the next
+//      account", "the account needs switching", "sign in to another account". "Switch AO's Instagram to a Professional
+//      account" and "switch to the bot account on GitHub" name another service, so they stay real walls.
+// A bare share used ("the disk is 95% used"), a plan or a price ("a $20 Claude Pro plan"), a Claude sign-in on a machine
+// ("sign in to Claude Code on pc3") and "reset the root password" read as none of these.
+const QUALIFIER = '(?:weekly|daily|5-hour|five-hour|session|usage|token|claude|opus|sonnet)';
+const LIMIT_OF_USE = Object.freeze([
+  /\b(?:usage|tokens?|rate|weekly|(?:5|five)[- ]?(?:hours?|hr|h)|session|opus|sonnet|claude(?:'s)?|anthropic(?:'s)?)[- ](?:limits?|caps?|quotas?|allowance)\b/i,
+  /\b(?:usage|tokens?)[- ]budgets?\b/i,
+  /\brate[- ]?limit(?:ed|ing|s)?\b/i,
+  /\bextra usage\b/i,
+  /\b(?:usage|tokens|quota)\b[^.;]{0,25}?\b(?:reached|hit|exhausted|exceeded|ran out|runs out|running out|used up|spent|gone|maxed|left|remaining)\b/i,
+  new RegExp(`\\b(?:hit|hits|hitting|reached|reaching|exhausted|exceeded|approaching|out of|ran out of|run out of|runs out of|running out of|used up|maxed out)\\s+(?:the\\s+|my\\s+|its\\s+|our\\s+|your\\s+|this\\s+|their\\s+)?(?:${QUALIFIER}\\s+)*(?:usage|tokens|quota|limits?)\\b`, 'i'),
+  new RegExp(`\\b(?:wait|waits|waiting|until|till)\\s+(?:for\\s+)?(?:the\\s+|a\\s+|its\\s+|my\\s+|our\\s+)?(?:(?:${QUALIFIER}|quota|limit|limit's)\\s+)*resets?\\b`, 'i'),
+  /\b(?:usage|tokens|quota|limits?|window)\s+(?:resets|refills|renews|reset\s+(?:at|on|in))\b/i,
+  /\bresets?\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/i,
+  /\bresets?\s+at\s+\d{1,2}:\d{2}\b/i,
+  /\bresets\s+(?:on\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/i,
+  /\bresets?\s+in\s+\d+\s*(?:h|hrs?|hours?|m|mins?|minutes?|d|days?)\b/i,
+  /\b\d{1,3}(?:[.,]\d+)?\s*%[^.;]{0,30}?\b(?:weekly|usage|tokens|5-hour|five-hour|session|claude|anthropic)\b/i,
+  /\b(?:weekly|usage|tokens|5-hour|five-hour|session|claude|anthropic)\b[^.;]{0,30}?\d{1,3}(?:[.,]\d+)?\s*%/i,
+]);
+const CLAUDE_ACCOUNT = /\b(?:claude(?:\.ai)?|anthropic)(?:\s+(?:max|pro|team|code))?\s+(?:accounts?|plans?|subscriptions?|seats?|logins?)\b|\baccount\s*#?\d+\b/i;
+const SWITCH_WORD = /\b(?:switch|swap|rotat)\w*/i;
+const SHARE_USED = /\b\d{1,3}(?:[.,]\d+)?\s*%/;
+const FILLER = '(?:to|from|the|a|an|another|other|next|spare|fresh|second|new|my|our|your|its|this|that|claude(?:\\.ai)?|anthropic|max|pro|team|code)';
+const ACCOUNT_SWITCH = Object.freeze([
+  new RegExp(`\\b(?:switch|swap|rotat)\\w*\\s+(?:${FILLER}\\s+)*accounts?\\b`, 'i'),
+  /\baccounts?(?:\s*#?\d+)?\s+(?:(?:needs?|wants?|is|are|due|for|a|to|be)\s+)*(?:switch|swap|rotat)\w*/i,
+  /\b(?:log|sign)(?:s|ging)?[- ]?(?:in|into|on)\s+(?:to\s+)?(?:the\s+)?(?:next|another|other|spare|fresh)\s+(?:claude\s+)?accounts?\b/i,
+]);
+const CLAUDE_WORD = /^(?:claude(?:\.ai)?|anthropic|max|pro|team|code)$/i;
+const NOT_A_NAME = /^(?:the|a|an|this|that|my|our|your|its|their|next|another|other|spare|fresh|second|new|current|active|same|switch\w*|swap\w*|rotat\w*|to|into|onto|from|use|using|\d+|#\d+)$/i;
+/** Whether a word "account" in `t` is another service's: a capitalised name or a web address right before it, or after "on", "at", "in", "for", "with" or "of". */
+function otherAccount(t) {
+  for (const m of t.matchAll(/\baccounts?\b/gi)) {
+    const before = (t.slice(0, m.index).match(/(\S+)\s*$/)?.[1] ?? '').replace(/['’]s$/i, '');
+    const after = t.slice(m.index + m[0].length).match(/^\s+(?:on|at|in|for|with|of)\s+(?:the\s+|a\s+|an\s+)?(\S+)/i)?.[1] ?? '';
+    for (const raw of [before, after]) {
+      const w = raw.replace(/^[^\w]+|[^\w]+$/g, '');
+      if (!w || CLAUDE_WORD.test(w) || NOT_A_NAME.test(w)) continue;
+      if (/^[A-Z]/.test(w) || /\w\.[a-z]{2,}$/i.test(w)) return true;
+    }
+  }
+  return false;
+}
 /**
- * A wall the chat raised for its own job → { wall, how, kind, decision }. A worker: a `Need: <own id> <machine> <step>`
- * this chat posted (posts: [{ text, self, at }], newer than the person's newest typed prompt), or, in a headless run,
- * `Wall: <own id> <hands|money|consent|irreversible>: <step>` in its last message. A decision is never a wall (D110). The
- * brain has no wall exit: a worker's Need: is a job to relay, never the end of its hold.
+ * A wall's step → whether it is a usage limit or a Claude account to switch (job ub1b), which never ends a hold. Read
+ * one clause at a time (a stop, a semicolon or a question mark ends one), so two steps on one line are read apart.
+ */
+export function usageWall(step) {
+  for (const clause of flat(step).split(/[.;!?](?=\s|$)/)) {
+    const t = clause.trim();
+    if (!t) continue;
+    if (LIMIT_OF_USE.some((r) => r.test(t))) return true;
+    if (CLAUDE_ACCOUNT.test(t) && (SWITCH_WORD.test(t) || SHARE_USED.test(t))) return true;
+    if (ACCOUNT_SWITCH.some((r) => r.test(t)) && !otherAccount(t)) return true;
+  }
+  return false;
+}
+
+/**
+ * A wall the chat raised for its own job → { wall, how, kind, decision, usage }. A worker: a `Need: <own id> <machine>
+ * <step>` this chat posted (posts: [{ text, self, at }], newer than the person's newest typed prompt), or, in a headless
+ * run, `Wall: <own id> <hands|money|consent|irreversible>: <step>` in its last message. A decision is never a wall (D110),
+ * and neither is a usage limit or a Claude account to switch (job ub1b): such a Wall: line is passed over, the hold stays,
+ * and `usage` says why. The brain has no wall exit: a worker's Need: is a job to relay, never the end of its hold.
  */
 export function wallOf({ goal = {}, posts = [], lastMessage = '', since = null } = {}) {
-  if (goal.role === 'brain' || goal.kind === 'queue') return { wall: false, how: '', kind: '', decision: false };
+  if (goal.role === 'brain' || goal.kind === 'queue') return { wall: false, how: '', kind: '', decision: false, usage: false };
   const id = String(goal.id ?? '');
   for (const p of Array.isArray(posts) ? posts : []) {
     if (p?.self !== true) continue;
     const at = isoMs(p.at);
     if (since !== null && (at === null || at <= since)) continue;
-    for (const m of String(p.text ?? '').matchAll(NEED_LINE)) if (m[1] === id) return { wall: true, how: 'need', kind: 'need', decision: false };
+    for (const m of String(p.text ?? '').matchAll(NEED_LINE)) if (m[1] === id) return { wall: true, how: 'need', kind: 'need', decision: false, usage: false };
   }
   let decision = false;
+  let usage = false;
   for (const m of String(lastMessage ?? '').matchAll(WALL_LINE)) {
     if (m[1] !== id) continue;
     const kind = m[2].toLowerCase();
-    if (WALL_KINDS.includes(kind)) return { wall: true, how: 'wall', kind, decision: false };
+    if (WALL_KINDS.includes(kind)) {
+      if (usageWall(m[3])) { usage = true; continue; }
+      return { wall: true, how: 'wall', kind, decision: false, usage: false };
+    }
     if (/^decision/.test(kind)) decision = true;
   }
-  return { wall: false, how: '', kind: '', decision };
+  // The one line ub1 asks for ("Wall: Claude account 3 needs switching (95% used)") names no job: posted, and held.
+  if (!usage) for (const m of String(lastMessage ?? '').matchAll(ANY_WALL_LINE)) if (usageWall(m[1])) { usage = true; break; }
+  return { wall: false, how: '', kind: '', decision, usage };
 }
 
 /** background_tasks types that end by themselves and wake the chat; a shell or a monitor never frees a stop. */
@@ -1687,7 +1809,10 @@ function keepReason({ goal, p, state, wall }) {
   const head = `AIsle keep going (${GATE_FILE} line ${KEEP_LINES.keep}): `;
   const branch = cut(state.branch || '<branch>', 40);
   const run = `run node tools/oversee.mjs ${id} ${branch} --dry-run --proof`;
-  const stopWhen = state.headless
+  // Job ub1b: after a usage Wall: line, the reason says why it held instead of naming the Wall: form again.
+  const stopWhen = wall?.usage
+    ? 'A usage limit or account switch is not a wall (ub1): keep working until the account really stops; a real wall takes its own Wall: line.'
+    : state.headless
     ? `Stop only when the signed proof passes, or end with "Wall: ${id} <hands|money|consent|irreversible>: <step>" for a step only a person can take.`
     : `Stop only when the signed proof passes, or post Need: ${id} <machine> <step> for a step only a person can take.`;
   let fact, next;
@@ -1723,7 +1848,7 @@ function keepReason({ goal, p, state, wall }) {
  *          last 5 hours; both with the chat's subagents), queue (a queue goal's jobs or slots);
  *   hold   the record this function returned last time for the job (kept by the caller in plugin data), or null.
  * The stop goes through only: with no known goal; while the built-in /goal holds the session; on the person's limit;
- * proven; on a wall the chat raised for its own job; while it waits on its own subagent, workflow, teammate, cloud task
+ * proven; on a wall the chat raised for its own job (never a usage limit or a Claude account to switch, ub1b); while it waits on its own subagent, workflow, teammate, cloud task
  * or a cron due within 60 minutes; or on a cap, with the `Stalled:` line to post. Otherwise it blocks. stop_hook_active
  * frees nothing, and nothing the model writes ends a hold: not a commit, a rerun, a release, a deleted marker, an unsigned
  * or edited proof, a background shell or monitor, another chat's Need: line. `log` holds the case and counts, no text. A
@@ -1769,7 +1894,7 @@ export function keepStop({ event = {}, goal = null, state = {}, hold = null, lim
     }
     const next = { ...h, blocks: h.blocks + 1, jobBlocks: (h.jobBlocks ?? 0) + 1 };
     delete next.capped;
-    return { decision: 'block', case: 'held', message: keepReason({ goal, p, state: st, wall }), line: KEEP_LINES.keep, next, log: { case: 'held', job: cut(goal.id, 40), status: p.status, ...counts, blocks: next.blocks, jobBlocks: next.jobBlocks } };
+    return { decision: 'block', case: 'held', message: keepReason({ goal, p, state: st, wall }), line: KEEP_LINES.keep, next, log: { case: 'held', job: cut(goal.id, 40), status: p.status, ...counts, blocks: next.blocks, jobBlocks: next.jobBlocks, ...(wall.usage ? { wall: 'usage' } : {}) } };
   } catch (e) {
     return allow('error', KEEP_LINES.keep, { log: { error: cut(e?.message || String(e), 120) } });
   }

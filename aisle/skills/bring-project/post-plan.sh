@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # The AIsle plugin's plan poster (job f21): prints the exact messages that carry a project's plan to its AIsle room, so
-# no plan is cut or pasted by hand. It reads aisle/PLAN.md, aisle/SUMMARY.md, aisle/STATUS.md and aisle/missions/*.md
-# and packs them as AIsle's own poster does (engine/aisle/plan.mjs planMessages, test/f21-bring-project.test.mjs holds
-# the two to the same bytes): one message while "Plan:" and the plan fit in the room's 16,000 characters, else parts cut
-# at line ends, "Plan 1/3 #<stamp>:" and so on. It never posts, opens no connection and holds no key: the assistant
-# posts each message as printed, with its own post_message. Bash and awk only, as the rest of the plugin (no node).
+# no plan is cut or pasted by hand. It reads aisle/PLAN.md, its archive aisle/PLAN-DONE.md when it has one,
+# aisle/SUMMARY.md, aisle/STATUS.md and aisle/missions/*.md and packs them as AIsle's own poster does
+# (engine/aisle/plan.mjs planMessages; test/f21-bring-project.test.mjs and test/pl9c-plugin-archive.test.mjs hold the
+# two to the same bytes): one message while "Plan:" and the plan fit in the room's 16,000 characters, else parts cut at
+# line ends, "Plan 1/3 #<stamp>:" and so on. The archive, the done jobs moved out of the plan (D192), goes as a block of
+# its own, "Done:", right before the Plan:, so a post half in never reads a new plan without the jobs it moved there
+# (job pl9c). It never posts, opens no connection and holds no key: the assistant posts each message as printed, with
+# its own post_message. Bash and awk only, as the rest of the plugin (no node).
 #
 #   bash post-plan.sh --dir <folder>          the messages: how many, each one's length and first line (a dry run)
 #   bash post-plan.sh --dir <folder> --part 1 message 1 exactly, nothing else (post it as it is)
-#   bash post-plan.sh --dir <folder> --only plan   the Plan: block alone (what a plan edit posts again)
+#   bash post-plan.sh --dir <folder> --only plan   the Plan: block and the archive's Done: (what a plan edit posts again)
 #
 # <folder> is the project's folder or its aisle folder; with no --dir, ./aisle.
 LIMIT=16000   # the room's limit on one message (engine/aisle/chat.mjs MESSAGE_MAX), counted as the room counts
@@ -18,8 +21,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dir) [ $# -ge 2 ] || { echo '--dir takes a folder: the project, or its aisle folder.' >&2; exit 1; }; dir=$2; shift 2 ;;
     --part) [ $# -ge 2 ] || { echo '--part takes a number: 1 for the first message.' >&2; exit 1; }; part=$2; shift 2 ;;
-    --only) [ "${2:-}" = plan ] || { echo '--only takes "plan": the Plan: block alone, no Summary:, Status: or Briefs:.' >&2; exit 1; }; only=plan; shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --only) [ "${2:-}" = plan ] || { echo '--only takes "plan": the Plan: block and the archive as Done:, no Summary:, Status: or Briefs:.' >&2; exit 1; }; only=plan; shift 2 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "post-plan.sh does not know \"$1\". It takes --dir <folder>, --part <n> and --only plan." >&2; exit 1 ;;
   esac
 done
@@ -36,8 +39,10 @@ fi
 cd -- "$where" || { echo "Cannot open $where." >&2; exit 1; }
 
 # The files, in the order the room reads them: the plan, the summary, the status, then each brief by its name, in byte
-# order, as the engine sorts them. Each is named from here with "./", so awk never takes one for a variable.
+# order, as the engine sorts them. Each is named from here with "./", so awk never takes one for a variable. The
+# archive goes with the plan, --only plan too, since the room reads the two as one plan (job pl9c).
 files=(./PLAN.md)
+[ -f ./PLAN-DONE.md ] && files+=(./PLAN-DONE.md)
 # GOAL.md is read, never posted: the Owner line's goal must be its goal line (D203).
 [ -f ./GOAL.md ] && files+=(./GOAL.md)
 if [ -z "$only" ]; then
@@ -58,16 +63,18 @@ BEGIN {
   HI = "[" sprintf("%c", 128) "-" sprintf("%c", 255) "]"
   BOM = sprintf("%c%c%c", 239, 187, 191)
   B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+  DONE_HEAD = "# The plan's done jobs"   # an archive's first words (plan.mjs DONE_HEAD)
   for (a = 0; a < 128; a++) for (b = 0; b < 128; b++) X7[a * 128 + b] = xorn(a, b, 7)
   # What JavaScript's \s takes past ASCII, in UTF-8: U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
   # U+205F, U+3000 and U+FEFF. The quotes readGoal drops, “ and ”, beside the plain one.
   UWS = sprintf("%c%c|%c%c%c|%c%c[%c-%c%c%c%c]|%c%c%c|%c%c%c|%c%c%c", 194, 160, 225, 154, 128, 226, 128, 128, 138, 168, 169, 175, 226, 129, 159, 227, 128, 128, 239, 187, 191)
   ANYWS = "([" WS "]|" UWS ")"
   LQ = sprintf("%c%c%c", 226, 128, 156); RQ = sprintf("%c%c%c", 226, 128, 157)
+  GOALMOST = 200   # the project's goal, at most this many characters: the engine's PROJECT_GOAL_MOST (plan.mjs)
   nm = 0
   for (i = 1; i < ARGC; i++) {
     f = ARGV[i]
-    if (f == "./PLAN.md" || f == "./SUMMARY.md" || f == "./STATUS.md" || f == "./GOAL.md") continue
+    if (f == "./PLAN.md" || f == "./PLAN-DONE.md" || f == "./SUMMARY.md" || f == "./STATUS.md" || f == "./GOAL.md") continue
     nm++; MF[nm] = f; MID[nm] = substr(f, 12, length(f) - 14)   # "./missions/" and ".md" off
   }
 }
@@ -82,8 +89,8 @@ FILENAME == "./PLAN.md" && !OWN {
   sub(/\r$/, "", r)
   if (r !~ ("^[" WS "]*(```|~~~)")) ownerline(r, FNR)
 }
-# Every line, its line end made \n as the room stores it (a lone \r ends a line too), and the plan's, summary's and
-# status's mark of byte order left out.
+# Every line, its line end made \n as the room stores it (a lone \r ends a line too), and the plan's, archive's,
+# summary's and status's mark of byte order left out.
 {
   line = $0
   if (FNR == 1 && substr(FILENAME, 1, 11) != "./missions/" && substr(line, 1, 3) == BOM) line = substr(line, 4)
@@ -126,10 +133,17 @@ function trimstart(b,   i, k) {
 # A line the room would read as the start of a block (plan.mjs markerShaped): a plan holding one cannot be posted.
 function shaped(l,   t, w, nn) {
   t = rtrim(ltrim(l))
-  if (t ~ /^(Plan|Summary|Status|Briefs):$/) return 1
-  if (t !~ ("^(Plan|Summary|Status|Briefs)[" WS "]+[0-9]+/[0-9]+[" WS "]+#[a-z0-9]+:$")) return 0
+  if (t ~ /^(Plan|Summary|Status|Briefs|Done):$/) return 1
+  if (t !~ ("^(Plan|Summary|Status|Briefs|Done)[" WS "]+[0-9]+/[0-9]+[" WS "]+#[a-z0-9]+:$")) return 0
   split(t, w, "[" WS "]+"); split(w[2], nn, "/")
   return length(nn[1]) <= 3 && length(nn[2]) <= 3 && length(w[3]) <= 14
+}
+# A trimmed line that names an archive's Done: block (plan.mjs DONE_REF): "Done: #<1-12 of a-z0-9>", or that and
+# " in <1-3 digits> parts". Lengths are counted, not written as {m,n}, which not every awk reads.
+function isref(t,   w) {
+  if (t !~ /^Done: #[a-z0-9]+( in [0-9]+ parts)?$/) return 0
+  split(t, w, " ")
+  return length(w[2]) <= 13 && (w[3] == "" || length(w[4]) <= 3)
 }
 # The stamp that ties the parts of one block together (plan.mjs stampOf): FNV-1a over the block's UTF-16 units, base 36.
 function fnv(h, c,   lo) {
@@ -209,8 +223,10 @@ function unquote(t,   o, c) {
   if (o && c && o + c <= length(t)) t = substr(t, o + 1, length(t) - o - c)
   return jstrim(t)
 }
-# GOAL.md's goal, as engine goalLine gives it, trimmed: the first line that is not blank, a heading, a fence, a quote,
-# a comment or "---", its list mark and its emphasis off, at most 300 units. GL: its line, 0 when it has none.
+# GOAL.md's goal, as the engine's goalLine gives it before its cut at 300 units (goalLineWhole), trimmed: the first line
+# that is not blank, a heading, a fence, a quote, a comment or "---", its list mark and its emphasis off, whole (job
+# gf2d: the cut refused a line of 200 emoji). GL: its line, 0 when it has none; GN: its characters (code points), as the
+# engine's goalGaps counts that line against PROJECT_GOAL_MOST.
 function goalline(   i, l) {
   for (i = 1; i <= NG; i++) {
     l = jstrim(blanks(G[i]))
@@ -218,24 +234,30 @@ function goalline(   i, l) {
     sub(/^([-*+]|[0-9]+[.)]) /, "", l)
     gsub(/\*\*|__|`/, "", l)
     l = blanks(l)
-    if (units(l) > 300) l = substr(l, 1, cutat(l, 300) - 1)
-    GL = i
+    GL = i; GN = points(l)
     return jstrim(l)
   }
-  GL = 0
+  GL = 0; GN = 0
   return ""
 }
 END {
   if (failed) exit 1
-  # The plan's goal is the project's: an Owner line whose goal is not GOAL.md's goal line is not posted (D203).
+  # The plan's goal is the project's: an Owner line whose goal is not GOAL.md's goal line is not posted (D203). The
+  # project's goal is at most GOALMOST characters, counted as the engine counts it (job gf2d), so a longer goal line is
+  # said first, by its count: the Owner goal that is that line would be too long as well.
   if (HASG) {
     gl = goalline()
     if (!GL) fail("Cannot post the plan: its Owner line has a goal, and aisle/GOAL.md " (NG ? "has no goal line" : "is missing or empty") ".\n  aisle/PLAN.md line " OWN ", the Owner line's goal: \"" OG "\"\nFix aisle/GOAL.md: write the project's goal on its first line, in the same words, and run this again.")
+    if (GN > GOALMOST) fail("Cannot post the plan: aisle/GOAL.md line " GL ", the project's goal, is " commas(GN) " characters; it is at most " GOALMOST ", so every chat gets it whole.\nFix aisle/GOAL.md: shorten line " GL " to " GOALMOST " characters at most, then write the Owner line's goal (aisle/PLAN.md line " OWN ") as that line, word for word, and run this again.")
     if (OG "" != gl "") fail("Cannot post the plan: the goal on its Owner line is not the project's goal, aisle/GOAL.md's goal line.\n  aisle/PLAN.md line " OWN ", the Owner line's goal: \"" OG "\"\n  aisle/GOAL.md line " GL ": \"" gl "\"\nFix aisle/PLAN.md: write the Owner line's goal as aisle/GOAL.md line " GL ", word for word (| goal: \"<that line>\"), and run this again.")
   }
+  # The archive (aisle/PLAN-DONE.md, job pl9c): a Done: block of its own, right before the Plan: (plan.mjs planMessages),
+  # none when it is only blanks.
+  nb = 0
+  if ("./PLAN-DONE.md" in N) { nb++; KN[nb] = "Done"; take("./PLAN-DONE.md", nb); trimend(nb); if (BC[nb] == 0) nb-- }
   # The plan.
-  nb = 1; KN[1] = "Plan"; take("./PLAN.md", 1); trimend(1)
-  if (BC[1] == 0) fail("No plan at " where "/PLAN.md.")
+  nb++; KN[nb] = "Plan"; take("./PLAN.md", nb); trimend(nb)
+  if (BC[nb] == 0) fail("No plan at " where "/PLAN.md.")
   # The summary for people (plan.mjs summaryText): "# heading" lines out, blank runs made one, at most 1,024 characters.
   if ("./SUMMARY.md" in N) {
     nb++; KN[nb] = "Summary"; BC[nb] = 0; e = 0
@@ -250,6 +272,11 @@ END {
     for (i = 1; i <= BC[nb]; i++) c += points(BL[nb, i])
     if (c > 1024) fail("Cannot pack the plan: the summary is " c " characters; a summary is at most 1,024, so shorten SUMMARY.md")
     if (BC[nb] == 0) nb--
+  }
+  # An archive is one only with its head first (plan.mjs isDoneText); a room reads any other "Done:" as chat.
+  if (KN[1] == "Done") {
+    for (k = 1; k <= BC[1] && blank(BL[1, k]); k++);
+    if (index(ltrim(BL[1, k]), DONE_HEAD) != 1) fail("Cannot pack the plan: the archive does not start with \"" DONE_HEAD "\", so a room would read it as chat")
   }
   if ("./STATUS.md" in N) { nb++; KN[nb] = "Status"; take("./STATUS.md", nb); trimend(nb); if (BC[nb] == 0) nb-- }
   # The wall briefs, "Brief <id>:" and each one's text, a blank line between.
@@ -268,14 +295,23 @@ END {
   for (b = 1; b <= nb; b++) for (i = 1; i <= BC[b]; i++) if (shaped(BL[b, i]))
     fail("Cannot pack the plan: " KN[b] " has a line \"" rtrim(ltrim(BL[b, i])) "\" that would read as a marker; change that line")
 
+  # A plan whose first line reads as the name of its archive (plan.mjs readDoneRef) is refused, as planMessages refuses it.
+  for (b = 1; b <= nb && KN[b] != "Plan"; b++);
+  if (isref(rtrim(ltrim(BL[b, 1]))))
+    fail("Cannot pack the plan: the plan's first line \"" rtrim(ltrim(BL[b, 1])) "\" would read as the name of its archive; change that line")
+
   # Each block whole when it fits one message, else in parts of at most max - 30 units, cut at line ends.
-  room = max - 30; nc = 0
+  # Job pl9c, after pl9d: the Plan: block's first line names the Done: block cut just before it (plan.mjs doneRefLine),
+  # "Done: #<stamp>", or "Done: #<stamp> in <n> parts", and the Plan:'s own stamp counts that line, as planMessages does.
+  room = max - 30; nc = 0; ref = ""
   for (b = 1; b <= nb; b++) {
+    if (KN[b] == "Plan" && ref != "") { for (i = BC[b]; i >= 1; i--) BL[b, i + 1] = BL[b, i]; BL[b, 1] = ref; BC[b]++ }
     total = BC[b] - 1
     for (i = 1; i <= BC[b]; i++) { LU[i] = units(BL[b, i]); total += LU[i] }
     if (length(KN[b]) + 2 + total <= max) {
       s = BL[b, 1]; for (i = 2; i <= BC[b]; i++) s = s "\n" BL[b, i]
       C[++nc] = KN[b] ":\n" s; CU[nc] = length(KN[b]) + 2 + total; CW[nc] = 0
+      if (KN[b] == "Done") ref = "Done: #" stampof(b)
       continue
     }
     np = 0; has = 0
@@ -294,6 +330,7 @@ END {
     }
     if (has) { P[++np] = cur; PU[np] = curu }
     st = stampof(b)
+    if (KN[b] == "Done") ref = "Done: #" st (np > 1 ? " in " np " parts" : "")
     for (j = 1; j <= np; j++) {
       head = KN[b] " " j "/" np " #" st ":\n"
       C[++nc] = head P[j]; CU[nc] = length(head) + PU[j]
@@ -316,7 +353,7 @@ END {
   print no " message" (no == 1 ? "" : "s") " (limit " commas(max) " characters each), from " where ":"
   for (c = 1; c <= no; c++) {
     n = split(O[c], ml, "\n"); bl = ""
-    for (i = 1; i <= n; i++) if (ml[i] ~ /^(Plan|Summary|Status|Briefs)( [0-9]+\/[0-9]+ #[a-z0-9]+)?:$/) bl = bl (bl == "" ? "" : ", ") ml[i]
+    for (i = 1; i <= n; i++) if (ml[i] ~ /^(Plan|Summary|Status|Briefs|Done)( [0-9]+\/[0-9]+ #[a-z0-9]+)?:$/) bl = bl (bl == "" ? "" : ", ") ml[i]
     print "  " c ". " commas(OU[c]) " characters, first line: " ml[1] " (blocks: " bl ")"
   }
   print "Print each with --part <n> and post it as it is, in order, with post_message. Nothing is posted by this."

@@ -17,7 +17,13 @@
 # PROJECT_GOAL_MOST, 200 UTF-16 units, as the engine cuts (plan.mjs cutTo: 199 of them, then "…"), and quoted as
 # the engine's said() quotes what a member wrote: JSON, with the C1 controls, the bidi marks, U+2028 and U+2029 as
 # \uXXXX, so no goal reads as this hook's own words or breaks a line. test/gf2-plugin-goal.test.mjs holds this copy
-# to the engine on ten GOAL.md files.
+# to the engine on ten GOAL.md files. GOAL.md is read 32 KB at a time until its goal is decided, wherever its goal
+# line is (goal_of). A line over 4,096 bytes is taken 4,096 bytes at a time (long_of, jobs gf2e and gf2g), each
+# window's goal joined to the ones before it, until more than 200 UTF-16 units are held: the goal said is the whole
+# line's, its count, the units held, says "at least", and the time grows with what was taken, not with the line.
+# Reading stops at 256 KB, or at 32,768 lines (one not skipped at its first byte counting two): a GOAL.md whose goal
+# is not decided by then (none that is real: its goal is its first line) gets nothing said, never a goal or a "none"
+# that could be false.
 #
 # It never fails a call: every error ends in exit 0 with nothing said, and it is done well inside a second. It
 # keeps one note, in listen.sh's data folder and apart from listen.sh's own: the time it last said the goal before
@@ -29,11 +35,16 @@ LC_ALL=C
 export LC_ALL
 DATA="${CLAUDE_PLUGIN_DATA:-$HOME/.aisle-plugin}"
 GOAL_MOST=200      # PROJECT_GOAL_MOST (engine/aisle/plan.mjs), the chain packet's goal cap
+LINE_MOST=4096     # bytes of a long line taken at a time (long_of), far more than GOAL_MOST needs
+READ_BLOCK=32768   # bytes of GOAL.md read at a time
+READ_MOST=262144   # bytes of GOAL.md read at most, and LINES_MOST its lines looked at: past them nothing is said
+LINES_MOST=32768
 SAY_EVERY=1800     # seconds between two before-edit lines in one chat
 BS='\'
 Q='"'
 SL='/'
 MARK='^([-*+]|[0-9]+[.)]) (.*)$'
+LEAD=$'^[ \t\r\v\f]+'
 
 # $1 -> WS: every character JavaScript's \s takes made a blank, each run of blanks one blank, none at either end.
 ws() {
@@ -134,35 +145,11 @@ esc() {
 # $1 -> SAID: quoted as the engine's said() quotes what a member wrote.
 said() { esc "$1"; SAID=$Q$ESC$Q; }
 
-# A GOAL.md file -> GOAL, its goal ('' when it has none) cut to PROJECT_GOAL_MOST; GLEN, the goal's length in UTF-16
-# units before the cut; GOVER, set when the goal's line goes on past what was read; QGOAL, GOAL quoted as said()
-# quotes it. Only the file's first 32,768 bytes are read, so a GOAL.md of any size is read well inside a second:
-# its goal is its first line.
-goal_of() {
-  GOAL='' GLEN=0 QGOAL='' GOVER=''
-  [ -f "$1" ] || return 0
-  local text='' raw l m k most=32768 i=0 n lines
-  IFS= read -r -d '' -n "$most" text < "$1"
-  # Its lines, the empty ones left out, by bash alone (listen.sh's lines_of).
-  local IFS=$'\n'
-  set -f
-  lines=($text)
-  set +f
-  IFS=$' \t\n'
-  n=${#lines[@]}
-  while [ "$i" -lt "$n" ]; do
-    raw=${lines[i]}
-    i=$((i + 1))
-    # A line that starts with a mark the engine skips is skipped before its blanks are looked at.
-    case $raw in $'\r'|'#'*|'```'*|'~~~'*|'>'*|'<!--'*|'---'*) continue ;; esac
-    ws "$raw"
-    l=$WS
-    case $l in ''|'#'*|'```'*|'~~~'*|'>'*|'<!--'*|'---'*) continue ;; esac
-    [ ${#text} -lt "$most" ] || [ "$i" -lt "$n" ] || GOVER=1
-    [[ $l =~ $MARK ]] && l=${BASH_REMATCH[2]}
-    # "**", "__" and "`" off in one pass, as the engine's one replace takes them: each pair of stars becomes a mark
-    # first, so taking out the underscores never joins two that the stars stood between.
-    m=''
+# $1 -> EM: "**", "__" and "`" off in one pass, as the engine's one replace takes them: each pair of stars becomes a
+# mark first, so taking out the underscores never joins two that the stars stood between.
+emph() {
+  local l=$1 m='' k
+  if [[ $l == *_* ]]; then
     for (( k = 1; k < 32; k++ )); do
       printf -v m '%b' "$BS"0"$(( k / 8 ))$(( k % 8 ))"
       [[ $l == *"$m"* ]] || break
@@ -171,23 +158,327 @@ goal_of() {
     l=${l//__/}
     l=${l//'`'/}
     l=${l//"$m"/}
-    ws "$l"
-    GOAL=$WS
-    units "$GOAL"
-    GLEN=$U
-    if (( GLEN > GOAL_MOST )); then
-      cut_to "$GOAL" $((GOAL_MOST - 1))
-      GOAL=$CUT
-      esc "$GOAL"
-      [ -n "$HALF" ] && ESC=$ESC$BS"u$HALF"
-      QGOAL=$Q$ESC$'\xe2\x80\xa6'$Q
-      GOAL=$GOAL$'\xe2\x80\xa6'
-    else
-      said "$GOAL"
-      QGOAL=$SAID
+  elif [[ $l == *[\*\`]* ]]; then
+    # No "_": the stars' pairs can be taken out at once.
+    l=${l//'**'/}
+    l=${l//'`'/}
+  fi
+  EM=$l
+}
+
+# $1, a goal line with its blanks made single (ws) -> GOAL, its goal: its list mark and emphasis off, its blanks made
+# single again; GLEN, its length in UTF-16 units.
+goal_in() {
+  local l=$1
+  [[ $l =~ $MARK ]] && l=${BASH_REMATCH[2]}
+  emph "$l"
+  ws "$EM"
+  GOAL=$WS
+  units "$GOAL"
+  GLEN=$U
+}
+
+# GOAL and GLEN -> GOAL cut to PROJECT_GOAL_MOST as the engine cuts it, and QGOAL, it quoted as said() quotes it.
+goal_said() {
+  if (( GLEN > GOAL_MOST )); then
+    cut_to "$GOAL" $((GOAL_MOST - 1))
+    GOAL=$CUT
+    esc "$GOAL"
+    [ -n "$HALF" ] && ESC=$ESC$BS"u$HALF"
+    QGOAL=$Q$ESC$'\xe2\x80\xa6'$Q
+    GOAL=$GOAL$'\xe2\x80\xa6'
+  else
+    said "$GOAL"
+    QGOAL=$SAID
+  fi
+}
+
+# $2 in $1 is where a blank of any kind begins (JavaScript's \s: the characters ws makes a blank).
+blank_at() {
+  case ${1:$2:3} in
+    [$' \t\r\v\f']*|$'\xc2\xa0'*|$'\xe1\x9a\x80'|$'\xe2\x80'[$'\x80'-$'\x8a\xa8\xa9\xaf']|$'\xe2\x81\x9f'|$'\xe3\x80\x80'|$'\xef\xbb\xbf') return 0 ;;
+  esac
+  return 1
+}
+
+# $1 begins with a blank of any kind.
+lead_blank() {
+  case $1 in
+    [$' \t\r\v\f']*|$'\xc2\xa0'*|$'\xe1\x9a\x80'*|$'\xe2\x80'[$'\x80'-$'\x8a\xa8\xa9\xaf']*|$'\xe2\x81\x9f'*|$'\xe3\x80\x80'*|$'\xef\xbb\xbf'*) return 0 ;;
+  esac
+  return 1
+}
+
+# $1 ends with a blank of any kind.
+trail_blank() {
+  case $1 in
+    *[$' \t\r\v\f']|*$'\xc2\xa0'|*$'\xe1\x9a\x80'|*$'\xe2\x80'[$'\x80'-$'\x8a\xa8\xa9\xaf']|*$'\xe2\x81\x9f'|*$'\xe3\x80\x80'|*$'\xef\xbb\xbf') return 0 ;;
+  esac
+  return 1
+}
+
+# $1, a window's bytes and the few after them, cut to at most $2 bytes, ended where a character starts when a byte of
+# $1 follows: C, its length.
+win_end() {
+  local k=0
+  C=$2
+  while (( k < 3 && C < ${#1} )) && [[ ${1:C:1} == [$'\x80'-$'\xbf'] ]]; do C=$((C - 1)) k=$((k + 1)); done
+}
+
+# A line over LINE_MOST bytes, or the start read of one that goes on ($2 empty: more of it may follow) -> its goal,
+# taken a window of at most LINE_MOST bytes at a time (jobs gf2e and gf2g). bash's replacements take a time that grows
+# with the square of what they are given (on an older Git Bash a line of 32 KB took 3.3 s), and even a look at one
+# byte of a long string costs a pass over it (1 ms at 256 KB on Git Bash), so each window is taken from the line once,
+# no function is given more than a window, and the time grows with the windows taken, not with the line. Its blanks
+# in front are passed a window at a time; a mark the engine skips, or its list mark, is looked for on its own bytes
+# after them; then each window ends where a character starts and never between the two characters of a "**" or "__"
+# (one byte earlier when the run of "*" or "_" it would cut has an odd count before the cut, or one byte later when
+# that run is the window's one byte, the goal's first: job gf2h), so the window's goal is the line's goal there, and
+# it is joined to the ones before with one blank where either side has one. Once more than GOAL_MOST units are held
+# they begin the whole line's goal, so its cut is the whole line's, and the line's count is at least the units held
+# (GOVER). Status 0: decided (GOAL, cut to PROJECT_GOAL_MOST and '' when the line's goal is empty, GLEN, GOVER,
+# QGOAL); 1: a line the engine skips; 2: what was read does not decide it (a start read, never a whole line).
+long_of() {
+  local l=$1 whole=$2 n=${#1} end o=0 c p t w x r lo hi mid xs mark nb A='' alen=0 gap=''
+  end=$n
+  # The last bytes read of a line that goes on wait for the rest: a character or a mark may go on past them.
+  [ -n "$whole" ] || end=$((n - 8))
+  # Its first character that is not a blank: windows of blanks alone are passed.
+  while :; do
+    (( o < end )) || { [ -n "$whole" ] && return 1; return 2; }
+    t=${l:o:LINE_MOST + 4}
+    win_end "$t" $(( end - o < LINE_MOST ? end - o : LINE_MOST ))
+    (( C > 0 )) || return 2
+    w=${t:0:C}
+    c=$((o + C))
+    if [[ $w == *[!$' \t\r\v\f']* ]]; then
+      ws "$w"
+      [ -z "$WS" ] || break
     fi
-    return 0
+    o=$c
   done
+  # The blanks in front of it in that window: a run of ASCII blanks, or one other blank, at a time.
+  while :; do
+    case $w in
+      [$' \t\r\v\f']*) [[ $w =~ $LEAD ]]; w=${w:${#BASH_REMATCH[0]}} ;;
+      $'\xc2\xa0'*) w=${w:2} ;;
+      $'\xe1\x9a\x80'*|$'\xe2\x80'[$'\x80'-$'\x8a\xa8\xa9\xaf']*|$'\xe2\x81\x9f'*|$'\xe3\x80\x80'*|$'\xef\xbb\xbf'*) w=${w:3} ;;
+      *) break ;;
+    esac
+  done
+  p=$((c - ${#w}))
+  t=${l:p:LINE_MOST + 4}
+  case $t in '#'*|'```'*|'~~~'*|'>'*|'<!--'*|'---'*) return 1 ;; esac
+  # Its list mark, "-", "*" or "+", or digits and "." or ")", then a blank: its goal begins after it, unless
+  # nothing but blanks follows (the engine looks for the mark in the line its blanks at the end are off).
+  o=$p
+  case $t in
+    [-*+]*) blank_at "$t" 1 && o=$((p + 1)) ;;
+    [0-9]*)
+      r=$p
+      while :; do
+        x=0
+        [[ $t =~ ^[0-9]+ ]] && x=${#BASH_REMATCH[0]}
+        r=$((r + x))
+        (( x == ${#t} && r < n )) || break
+        t=${l:r:LINE_MOST + 4}
+      done
+      (( r < end )) || [ -n "$whole" ] || return 2
+      t=${l:r:4}
+      case $t in '.'*|')'*) blank_at "$t" 1 && o=$((r + 1)) ;; esac ;;
+  esac
+  mark=${l:p:o-p} nb=''
+  [ -n "$mark" ] || nb=1
+  # Its goal, a window at a time: the first ends where the window its first character is in ends.
+  while (( o < end )); do
+    t=${l:o:LINE_MOST + 4}
+    if (( o < c )); then C=$((c - o)) c=0; else win_end "$t" $(( end - o < LINE_MOST ? end - o : LINE_MOST )); fi
+    x=${t:C-1:1}
+    if (( C < ${#t} )) && [[ ( $x == '*' || $x == _ ) && ${t:C:1} == "$x" ]]; then
+      # The run of x before the window's end, its length found by halves against a run as long.
+      xs=$x
+      while (( ${#xs} < C )); do xs=$xs$xs; done
+      lo=1 hi=$C
+      while (( lo < hi )); do
+        mid=$(( (lo + hi + 1) / 2 ))
+        if [[ ${t:C-mid:mid} == "${xs:0:mid}" ]]; then lo=$mid; else hi=$((mid - 1)); fi
+      done
+      # An odd run ends a byte earlier, or, when the window holds only the pair's first character, a byte later.
+      if (( lo % 2 )); then if (( C > 1 )); then C=$((C - 1)); else C=$((C + 1)); fi; fi
+    fi
+    (( C > 0 )) || return 2
+    w=${t:0:C}
+    o=$((o + C))
+    if [ -z "$nb" ] && [[ $w == *[!$' \t\r\v\f']* ]]; then
+      ws "$w"
+      [ -z "$WS" ] || nb=1
+    fi
+    emph "$w"
+    # A window that ASCII blanks alone are left of needs no ws, whose runs of blanks take it a pass a halving.
+    if [[ $EM == *[!$' \t\r\v\f']* ]]; then ws "$EM"; else WS=''; fi
+    if [ -n "$WS" ]; then
+      if [ -n "$A" ] && { [ -n "$gap" ] || lead_blank "$EM"; }; then A+=' ' alen=$((alen + 1)); fi
+      A+=$WS
+      units "$WS"
+      alen=$((alen + U))
+      gap=''
+      trail_blank "$EM" && gap=1
+    elif [ -n "$EM" ] && [ -n "$A" ]; then
+      gap=1
+    fi
+    if (( alen > GOAL_MOST )); then
+      # The cut needs its first 199 units, in 597 bytes at most.
+      GOAL=${A:0:1024} GLEN=$alen GOVER=1
+      (( o < n )) || [ -z "$whole" ] || GOVER=''
+      goal_said
+      return 0
+    fi
+  done
+  [ -n "$whole" ] || return 2
+  GOAL=$A GLEN=$alen
+  # A list mark with blanks alone after it is no mark: it is the goal (its digits are ASCII, one unit each).
+  [ -n "$nb" ] || GOAL=${mark:0:1024} GLEN=${#mark}
+  goal_said
+  return 0
+}
+
+# A block of GOAL.md, READ_BLOCK bytes at most, into BLOCK: status 1 at the file's end. read -N reads a file in
+# blocks; it is bash 4.1's, and read -d '' -n, which macOS's bash 3.2 has too, reads a byte at a time (1.5 us a byte
+# on Git Bash) and stops at a NUL byte, which both leave out.
+if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 1) )); then
+  read_block() { IFS= read -r -N "$1" BLOCK; }
+else
+  read_block() { IFS= read -r -d '' -n "$1" BLOCK; }
+fi
+
+# BLOCK with its blanks of more than one byte made as many spaces as they have bytes, so a line of blanks of every kind
+# is looked at in ASCII as a line of spaces is (looking past them one by one took a line 25 us more on Git Bash), and
+# a long line's windows fall where they would. It goes LINE_MOST bytes at a time, each piece ended where a character
+# starts, since a replacement's time grows with what it is given times what it replaces (32 KB of U+3000 took 65 ms
+# whole on Git Bash, 37 ms in pieces). A blank a block's end splits stays as it is, and ws and long_of take it then.
+spaced() {
+  local b=$BLOCK out='' t n=${#BLOCK} o=0
+  while (( o < n )); do
+    t=${b:o:LINE_MOST + 4}
+    win_end "$t" $(( n - o < LINE_MOST ? n - o : LINE_MOST ))
+    t=${t:0:C}
+    o=$((o + C))
+    if [[ $t == *[$'\xc2\xe1\xe2\xe3\xef']* ]]; then
+      [[ $t != *$'\xc2\xa0'* ]] || t=${t//$'\xc2\xa0'/'  '}
+      [[ $t != *$'\xe1\x9a\x80'* ]] || t=${t//$'\xe1\x9a\x80'/'   '}
+      [[ $t != *$'\xe2\x80'[$'\x80'-$'\x8a\xa8\xa9\xaf']* ]] || t=${t//$'\xe2\x80'[$'\x80'-$'\x8a\xa8\xa9\xaf']/'   '}
+      [[ $t != *$'\xe2\x81\x9f'* ]] || t=${t//$'\xe2\x81\x9f'/'   '}
+      [[ $t != *$'\xe3\x80\x80'* ]] || t=${t//$'\xe3\x80\x80'/'   '}
+      [[ $t != *$'\xef\xbb\xbf'* ]] || t=${t//$'\xef\xbb\xbf'/'   '}
+    fi
+    out+=$t
+  done
+  BLOCK=$out
+}
+
+# A GOAL.md file -> GOAL, its goal ('' when it has none) cut to PROJECT_GOAL_MOST; GLEN, the goal's length in UTF-16
+# units before the cut; GOVER, set when only a start of its line was counted (long_of), and then GLEN is one the
+# whole line's is at least; QGOAL, GOAL quoted as said() quotes it; GUNREAD, set when reading stopped (READ_MOST
+# bytes, or LINES_MOST lines) before the goal was decided, and then nothing is to be said. GOAL.md is read a block
+# at a time, and a line that goes on past a block is joined to the rest of it from the next.
+goal_of() {
+  GOAL='' GLEN=0 QGOAL='' GOVER='' GUNREAD=''
+  [ -f "$1" ] || return 0
+  local IFS=$' \t\n' block carry='' skip='' tried='' raw s part m got=0 seen=0 eof='' stop=''
+  {
+    while :; do
+      BLOCK=''
+      read_block "$READ_BLOCK" || eof=1
+      got=$((got + ${#BLOCK}))
+      [[ $BLOCK != *[$'\xc2\xe1\xe2\xe3\xef']* ]] || spaced
+      block=$BLOCK
+      if [ -z "$eof" ] && (( got >= READ_MOST )); then
+        read_block 1 || eof=1
+        [ -n "$eof" ] || stop=1
+      fi
+      # Its lines, the empty ones left out, by bash alone (listen.sh's lines_of).
+      IFS=$'\n'
+      set -f
+      part=($block)
+      set +f
+      IFS=$' \t\n'
+      m=${#part[@]}
+      # The line the last block ended inside (its start in carry, or skipped) goes on to this block's first
+      # newline, or to the file's end, or past this block too.
+      if [ -n "$carry$skip" ]; then
+        if [[ $block != *$'\n'* ]] && [ -z "$eof" ]; then
+          [ -n "$skip" ] || carry=$carry$block
+          m=0
+        else
+          if (( m == 0 )) || [[ $block == $'\n'* ]]; then
+            [ -n "$skip" ] || { part=("$carry" "${part[@]}"); m=$((m + 1)); }
+          elif [ -n "$skip" ]; then
+            part=("${part[@]:1}")
+            m=$((m - 1))
+          else
+            part[0]=$carry${part[0]}
+          fi
+          carry='' skip='' tried=''
+        fi
+      fi
+      # This block's last line goes on in the next block, unless a newline or the file's end ends it.
+      if (( m > 0 )) && [ -z "$eof" ] && [[ $block != *$'\n' ]]; then
+        m=$((m - 1))
+        carry=${part[m]}
+      fi
+      # At most LINES_MOST lines are looked at, one not skipped at its first byte (blanks alone, or a mark the engine
+      # skips) counting two: on Git Bash a line takes about 15 us through this loop, and one with blanks in front 30.
+      for raw in "${part[@]:0:m}"; do
+        if (( ++seen > LINES_MOST )); then stop=1 carry=''; break; fi
+        case $raw in
+          [$' \t\r\v\f']*) case $raw in *[!$' \t\r\v\f']*) ;; *) continue ;; esac ;;
+          '#'*|'```'*|'~~~'*|'>'*|'<!--'*|'---'*) continue ;;
+        esac
+        if (( ++seen > LINES_MOST )); then stop=1 carry=''; break; fi
+        case $raw in
+          [$' \t\r\v\f']*)
+            # Its blanks in front off, by a regular expression: a pattern's time grows with the blanks times the
+            # bytes (17 ms for a line of 4,000 blanks and "#").
+            [[ $raw =~ $LEAD ]]
+            s=${raw:${#BASH_REMATCH[0]}}
+            case $s in '#'*|'```'*|'~~~'*|'>'*|'<!--'*|'---'*) continue ;; esac ;;
+        esac
+        # The goal line, unless blanks not passed above (a long line's, or one a block's end split) hide a mark.
+        if (( ${#raw} > LINE_MOST )); then
+          long_of "$raw" 1
+          case $? in
+            0) return 0 ;;
+            # A whole line is always decided (job gf2h); were one not, nothing is said, never the next line's goal.
+            2) GOAL='' GLEN=0 QGOAL='' GOVER='' GUNREAD=1; return 0 ;;
+          esac
+          continue
+        fi
+        ws "$raw"
+        case $WS in ''|'#'*|'```'*|'~~~'*|'>'*|'<!--'*|'---'*) continue ;; esac
+        goal_in "$WS"
+        goal_said
+        return 0
+      done
+      if [ -n "$stop" ]; then
+        # Read no further: the line it stopped inside may still be decided by what was read of it.
+        if [ -n "$carry" ] && long_of "$carry" ''; then return 0; fi
+        GOAL='' GLEN=0 QGOAL='' GOVER='' GUNREAD=1
+        return 0
+      fi
+      [ -z "$eof" ] || return 0
+      # A long line that goes on is looked at once, in its first two windows: they may decide it (case 10's goal
+      # line of 280,000 characters is read in one block, not 256 KB), or show a mark it is skipped for, and then
+      # the rest of it is passed, block by block, to its newline.
+      if [ -n "$carry" ] && [ -z "$tried" ] && (( ${#carry} > LINE_MOST + 8 )); then
+        tried=1
+        long_of "${carry:0:2 * LINE_MOST + 8}" ''
+        case $? in
+          0) return 0 ;;
+          1) carry='' skip=1 ;;
+        esac
+      fi
+    done
+  } < "$1"
 }
 
 # A number with commas, as the engine writes counts: C.
@@ -246,6 +537,8 @@ main() {
   [ -d "$dir/aisle" ] || return 0
 
   goal_of "$dir/aisle/GOAL.md"
+  # Reading stopped before the goal was decided: neither a goal nor "none" is known to be true, so nothing is said.
+  [ -z "$GUNREAD" ] || return 0
   if [ "$ev" = SessionStart ]; then
     if [ -z "$GOAL" ]; then
       text="AIsle: this project has no goal written yet (aisle/GOAL.md line 1). Write it there from what your user has already said, or ask once in one line, and keep working meanwhile."
@@ -254,7 +547,7 @@ main() {
       [ -e "$dir/aisle/ROOM" ] && text="$text In its room, whoami's first line is the room's goal."
       if (( GLEN > GOAL_MOST )); then
         commas "$GLEN"
-        text="$text It is ${GOVER:+over }$C characters; shorten aisle/GOAL.md line 1 to $GOAL_MOST at most."
+        text="$text It is ${GOVER:+at least }$C characters; shorten aisle/GOAL.md line 1 to $GOAL_MOST at most."
       fi
     fi
   else

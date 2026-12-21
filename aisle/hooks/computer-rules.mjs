@@ -8,17 +8,21 @@
 //
 // What leaves the computer, in one field, `<id>:<account>:<host>`:
 // - <id>: 32 random hex, made once on this computer and kept in the plugin's data folder (`computer-id`);
-// - <account>: 32 hex of sha256("aisle-claude-account:" + Claude Code's own account id), read from Claude Code's local
-//   config (`oauthAccount.accountUuid` in `.claude.json`, that field and nothing else), or nothing when it holds none
+// - <account>: 32 hex of sha256("aisle-claude-account:" + Claude Code's own account id): the one the Claude desktop app
+//   hands the chat's Claude Code (`CLAUDE_CODE_ACCOUNT_UUID`, job cm1), else the one in Claude Code's local config
+//   (`oauthAccount.accountUuid` in `.claude.json`, that field and nothing else), or nothing when neither holds one
 //   (Claude Code signed out). Never the email, the account's name, or anything of `.credentials.json`;
 // - <host>: this computer's hostname, lowercased, which the listener (listen.sh) writes as bash knows it
 //   (`computer-name`), or nothing. The room shows it on this computer's posts until the person renames the computer.
 // The room keeps none of them as sent: each is hashed again with the person's own id.
 //
-// When: only on an AIsle room (its read_chat says the words of d23), and only once this computer has heard a room
-// say that it tells computers apart (whoami's "Your computers:" line, which listen.sh marks with the file
-// `computers`): a room from before D124 declares neither field, and the plugin never sends one a room does not
-// declare. Until then, a value a model wrote is taken out, so a post that names a computer is always the plugin's.
+// When: only on an AIsle room (its read_chat says the words of d23), and only once this computer is marked, with the
+// file `computers`, as one whose room tells computers apart. Two things mark it: whoami's "Your computers:" line,
+// which listen.sh reads, and, from job dh2 (D206 (4)), a chat's first main-loop turn whose tool list has an AIsle
+// read_chat with d23's words (computer.mjs computerAtTurn), so a listener names its computer with no whoami on it.
+// server/mcp.mjs lists those words only beside both fields (test/dh2-names-computer.test.mjs holds that). A room from
+// before D124 declares neither field, and the plugin never sends one a room does not declare. Until then, a value a
+// model wrote is taken out, so a post that names a computer is always the plugin's.
 //
 // And the listener: once this chat's posts name this computer, the module writes `pc-<session>` (the id), and
 // listen.sh names the same computer to /watch (`pc=`) from that file alone. So a chat whose listener names its
@@ -131,12 +135,23 @@ export function claudeConfigDirOf({ configDir, home, userProfile }) {
  */
 export function claudeAccountIdOf(text) {
   try {
-    const id = JSON.parse(String(text ?? ''))?.oauthAccount?.accountUuid;
-    return typeof id === 'string' && /^[0-9A-Za-z-]{8,64}$/.test(id) ? id.toLowerCase() : null;
+    return accountIdText(JSON.parse(String(text ?? ''))?.oauthAccount?.accountUuid);
   } catch {
     return null;
   }
 }
+
+/** An account id as kept: letters, digits and `-`, 8 to 64 of them, lowercased; else null. */
+const accountIdText = (id) => (typeof id === 'string' && /^[0-9A-Za-z-]{8,64}$/.test(id) ? id.toLowerCase() : null);
+
+/**
+ * The account the chat runs on, as the Claude desktop app hands it to Claude Code: `CLAUDE_CODE_ACCOUNT_UUID`, read as
+ * claudeAccountIdOf reads the config's field; null when unset or not an id (a terminal `claude` sets none). It comes
+ * before the config file (job cm1): the app's account swap does not rewrite `.claude.json`. On 2026-11-06, after PC 4's
+ * swap, its file still named the account it ran before (another account id, email and organization than the
+ * variable's, its profile fetched the day before), so PC 3's and PC 4's posts named the laptop's "Claude account 3".
+ */
+export const liveAccountIdOf = (raw) => accountIdText(raw);
 
 /** sha256 as hex, through the environment's own Web Crypto. */
 async function sha256hex(text) {

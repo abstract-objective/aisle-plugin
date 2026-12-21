@@ -15,10 +15,10 @@ import { register as registerLink } from './link.mjs';
 import { register as registerChatMark } from './chat-mark.mjs';
 import { register as registerComputer } from './computer.mjs';
 import { register as registerAutoUpdate } from './auto-update.mjs';
-// D126's keep rule finds a chat's known goal in keep.mjs (job kg9). Named here only, inert: this module does not load
-// it (so nothing in it can stop the self-update loading), nothing below calls it, hooks.json names nothing of it, and
-// `wired` stays false until job kg4 switches the rule on (research/d126-keep-going/kg9-plan.md).
-export const KEEP_MODULE = Object.freeze({ file: './keep.mjs', wired: false });
+// D126's keep rule finds a chat's known goal in keep.mjs (job kg9). Named here only: this module does not load it (so
+// nothing in it can stop the self-update loading) and nothing below calls it. Job kg4 wired it as command hooks in
+// hooks.json (keep-hook.mjs, a process of its own), so `wired` is true.
+export const KEEP_MODULE = Object.freeze({ file: './keep.mjs', wired: true });
 
 export const register = (on, options) => {
   registerUpdate(on, options);

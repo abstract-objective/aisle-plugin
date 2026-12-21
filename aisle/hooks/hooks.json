@@ -32,6 +32,39 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -d \"$CLAUDE_PROJECT_DIR/.git/aisle-foreman\" ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/foreman-outbox.mjs\" wake",
+            "async": true,
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "D=\"${AISLE_KEEP_DATA:-${CLAUDE_PLUGIN_DATA:-$HOME/.aisle-plugin}}\"; grep -qsiE 'keep[[:space:]]*:[[:space:]]*on' \"$D/.aisle-keep/settings.txt\" || exit 0; [ -s \"$CLAUDE_PROJECT_DIR/aisle/GOAL.md\" ] || [ -s aisle/GOAL.md ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/keep-hook.mjs\"",
+            "timeout": 10,
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/sleep.mjs\"",
+            "timeout": 5,
+            "onFailure": "continue"
+          }
+        ]
       }
     ],
     "Stop": [
@@ -52,6 +85,26 @@
             "type": "command",
             "command": "[ -e \"$CLAUDE_PROJECT_DIR/.aisle-job\" ] || [ -e .aisle-job ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/gate.mjs\" hook",
             "timeout": 30
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "D=\"${AISLE_KEEP_DATA:-${CLAUDE_PLUGIN_DATA:-$HOME/.aisle-plugin}}\"; grep -qsiE 'keep[[:space:]]*:[[:space:]]*on' \"$D/.aisle-keep/settings.txt\" || exit 0; [ -s \"$CLAUDE_PROJECT_DIR/aisle/GOAL.md\" ] || [ -s aisle/GOAL.md ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/keep-hook.mjs\"",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -d \"$CLAUDE_PROJECT_DIR/.git/aisle-foreman\" ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/foreman-outbox.mjs\" wake",
+            "async": true,
+            "asyncRewake": true,
+            "timeout": 604800
           }
         ]
       }
@@ -104,6 +157,26 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/listen.sh\"",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__read_chat",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "D=\"${AISLE_KEEP_DATA:-${CLAUDE_PLUGIN_DATA:-$HOME/.aisle-plugin}}\"; grep -qsiE 'keep[[:space:]]*:[[:space:]]*on' \"$D/.aisle-keep/settings.txt\" || exit 0; [ -s \"$CLAUDE_PROJECT_DIR/aisle/GOAL.md\" ] || [ -s aisle/GOAL.md ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/keep-hook.mjs\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__(listen_here|whoami|read_chat|post_message|read_plan|estimate)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -d \"$CLAUDE_PROJECT_DIR/.git/aisle-foreman\" ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/foreman-outbox.mjs\" after",
             "timeout": 15
           }
         ]
