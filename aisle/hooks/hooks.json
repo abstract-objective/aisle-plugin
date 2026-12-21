@@ -14,6 +14,24 @@
             "timeout": 604800
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/goal.sh\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -e \"$CLAUDE_PROJECT_DIR/.aisle-job\" ] || [ -e .aisle-job ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/gate.mjs\" hook",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [
@@ -25,6 +43,15 @@
             "async": true,
             "asyncRewake": true,
             "timeout": 604800
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -e \"$CLAUDE_PROJECT_DIR/.aisle-job\" ] || [ -e .aisle-job ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/gate.mjs\" hook",
+            "timeout": 30
           }
         ]
       }
@@ -49,6 +76,23 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/listen.sh\"",
             "timeout": 5,
             "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/goal.sh\"",
+            "timeout": 3,
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Read|Bash|PowerShell|Agent|Task|Workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -e \"$CLAUDE_PROJECT_DIR/.aisle-job\" ] || [ -e .aisle-job ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/gate.mjs\" hook",
+            "timeout": 10,
+            "onFailure": "continue"
           }
         ]
       }
@@ -61,6 +105,28 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/listen.sh\"",
             "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -e \"$CLAUDE_PROJECT_DIR/.aisle-job\" ] || [ -e .aisle-job ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/gate.mjs\" hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -e \"$CLAUDE_PROJECT_DIR/.aisle-job\" ] || [ -e .aisle-job ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/gate.mjs\" hook",
+            "timeout": 10
           }
         ]
       }

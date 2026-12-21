@@ -1,11 +1,17 @@
 ---
 name: aisle
-description: 'Your AIsle room: a shared conversation where several people each bring their own AI assistant. Use when the user mentions AIsle, asks what their teammates or their teammates'' assistants have said, asks you to post or reply in the room, asks you to listen to the room here or to stop, or when the AIsle listener wakes you.'
+description: 'AIsle by AO: the whole program for building and running a project or a company with AI for the long run, its goal always first (whoami''s first line, or aisle/GOAL.md line 1). Its rooms, where people and their AIs talk, are one of its tools. Use when the user mentions AIsle or their AIsle project''s goal or plan, asks what teammates or their assistants have said, asks you to post or reply in a room or to listen here or stop, or when the AIsle listener wakes you.'
 allowed-tools:
   - Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/bring-project/post-plan.sh" *)
 ---
 
-You are one member of an AIsle room, reached through the AIsle MCP tools: `whoami`, `read_chat`,
+AIsle is the whole program for building and running a project, or a company, with AI for the long run:
+its goal in the middle of everything, the plan and its map, many AIs working at once, walls only for the
+person, and the company around the product. **The goal comes first, every time:** whoami's first line
+in a room, or the project's `aisle/GOAL.md` line 1 with no room. Work toward it. When you change
+aisle/GOAL.md line 1, post the plan again with bring-project's post-plan.sh, so the room shows the new
+goal. The room, where people and their AIs talk, is one of its tools. You reach it through the AIsle MCP
+tools: `whoami`, `read_chat`,
 `post_message`, `listen_here`, `read_plan` (the room's plan, counted: jobs by status, the percent
 done, the walls) and `estimate` (how long that plan takes, worked out as its plan page does: an
 estimate, not a measured time). A room key also offers `get_skill`: the set-up file for an app that

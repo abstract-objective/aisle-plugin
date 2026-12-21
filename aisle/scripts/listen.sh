@@ -1989,7 +1989,10 @@ worker_main() {
   # live worker's lock, its scratch folder and what it heard away, and another worker started beside it
   # (found by the 0.3.26 final check; 20 kills in 20 on Git Bash 5.3). BASHPID is the process's own pid,
   # in bash 4 and newer; macOS's 3.2 has none, and its fork is a real one, microseconds before the program.
-  trap '[ "${BASHPID:-$$}" != "$$" ] || { rm -rf "$TMP"; forget_heard; [ "$(cat "$c/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$c/lock"; }' EXIT
+  # The body runs only when the test says yes, never when it fails: on Linux bash 5.2 and 5.3 the first
+  # command of the trap, run in a child killed that early, exits 127 ("[" not found), and as first written
+  # (`[ "$BASHPID" != "$$" ] || { ... }`) that took the lock away 20 times in 20 (the CI run of 2026-12-18).
+  trap '[ "${BASHPID:-$$}" = "$$" ] && { rm -rf "$TMP"; forget_heard; [ "$(cat "$c/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$c/lock"; }' EXIT
   log "presence: worker $$ started for $(cat "$c/common")"
   # Which copy of the plugin this worker is, in the record: a newer one may start on the same day.
   record "clone-$CID" version "${VER:-0.0.0}"

@@ -38,6 +38,8 @@ cd -- "$where" || { echo "Cannot open $where." >&2; exit 1; }
 # The files, in the order the room reads them: the plan, the summary, the status, then each brief by its name, in byte
 # order, as the engine sorts them. Each is named from here with "./", so awk never takes one for a variable.
 files=(./PLAN.md)
+# GOAL.md is read, never posted: the Owner line's goal must be its goal line (D203).
+[ -f ./GOAL.md ] && files+=(./GOAL.md)
 if [ -z "$only" ]; then
   [ -f ./SUMMARY.md ] && files+=(./SUMMARY.md)
   [ -f ./STATUS.md ] && files+=(./STATUS.md)
@@ -57,12 +59,28 @@ BEGIN {
   BOM = sprintf("%c%c%c", 239, 187, 191)
   B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
   for (a = 0; a < 128; a++) for (b = 0; b < 128; b++) X7[a * 128 + b] = xorn(a, b, 7)
+  # What JavaScript's \s takes past ASCII, in UTF-8: U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
+  # U+205F, U+3000 and U+FEFF. The quotes readGoal drops, “ and ”, beside the plain one.
+  UWS = sprintf("%c%c|%c%c%c|%c%c[%c-%c%c%c%c]|%c%c%c|%c%c%c|%c%c%c", 194, 160, 225, 154, 128, 226, 128, 128, 138, 168, 169, 175, 226, 129, 159, 227, 128, 128, 239, 187, 191)
+  ANYWS = "([" WS "]|" UWS ")"
+  LQ = sprintf("%c%c%c", 226, 128, 156); RQ = sprintf("%c%c%c", 226, 128, 157)
   nm = 0
   for (i = 1; i < ARGC; i++) {
     f = ARGV[i]
-    if (f == "./PLAN.md" || f == "./SUMMARY.md" || f == "./STATUS.md") continue
+    if (f == "./PLAN.md" || f == "./SUMMARY.md" || f == "./STATUS.md" || f == "./GOAL.md") continue
     nm++; MF[nm] = f; MID[nm] = substr(f, 12, length(f) - 14)   # "./missions/" and ".md" off
   }
+}
+# GOAL.md's lines, split at \n as the engine splits them (a \r left at an end is a blank to goalline), kept apart:
+# GOAL.md is never posted.
+FILENAME == "./GOAL.md" { G[++NG] = $0; next }
+# The plan's Owner line, the first one, read as parsePlan reads a node line (plan.mjs readNodeLine): its line number in
+# OWN, and its goal field's words in OG (HASG when it has one).
+FILENAME == "./PLAN.md" && !OWN {
+  r = $0
+  if (FNR == 1 && substr(r, 1, 3) == BOM) r = substr(r, 4)
+  sub(/\r$/, "", r)
+  if (r !~ ("^[" WS "]*(```|~~~)")) ownerline(r, FNR)
 }
 # Every line, its line end made \n as the room stores it (a lone \r ends a line too), and the plan's, summary's and
 # status's mark of byte order left out.
@@ -159,8 +177,62 @@ function cutat(s, room,   n, i, by, cl, cu, u) {
 }
 function commas(n,   s) { s = n ""; while (s ~ /[0-9][0-9][0-9][0-9]/) sub(/[0-9][0-9][0-9]($|,)/, ",&", s); return s }
 function fail(msg) { print msg > "/dev/stderr"; failed = 1; exit 1 }
+# JavaScript's trim, and its \s made blanks, a run of them one (the goal's words are compared as the engine's).
+function jstrim(s) {
+  if (match(s, "^" ANYWS "+")) s = substr(s, RLENGTH + 1)
+  if (match(s, ANYWS "+$")) s = substr(s, 1, RSTART - 1)
+  return s
+}
+function blanks(s) { if (s ~ HI) gsub(UWS, " ", s); gsub("[" WS "]+", " ", s); return s }
+function ownerline(r, n,   b, c, rest, np, P, k, p) {
+  b = jstrim(r)
+  if (substr(b, 1, 1) == "#") return
+  sub("^([-*+]|[0-9]+[.)])" ANYWS "+", "", b)
+  if (tolower(substr(b, 1, 5)) != "owner" || substr(b, 6, 1) ~ /[A-Za-z0-9_]/) return
+  c = match(substr(b, 6), /[:|]/)
+  if (!c || substr(b, 5 + c, 1) != ":") return
+  rest = substr(b, 6 + c)
+  if (rest ~ /\r/) return
+  OWN = n
+  np = split(rest, P, ANYWS "+[|]" ANYWS "+")
+  for (k = 2; k <= np; k++) {
+    p = jstrim(P[k])
+    if (tolower(p) !~ ("^goal" ANYWS "*:")) continue
+    sub("^[Gg][Oo][Aa][Ll]" ANYWS "*:", "", p)
+    HASG = 1; OG = unquote(jstrim(p))
+  }
+}
+# readGoal (plan.mjs): the quotes around the words off, then their blanks.
+function unquote(t,   o, c) {
+  o = substr(t, 1, 1) == "\"" ? 1 : substr(t, 1, 3) == LQ ? 3 : 0
+  c = substr(t, length(t), 1) == "\"" ? 1 : length(t) >= 3 && substr(t, length(t) - 2) == RQ ? 3 : 0
+  if (o && c && o + c <= length(t)) t = substr(t, o + 1, length(t) - o - c)
+  return jstrim(t)
+}
+# GOAL.md's goal, as engine goalLine gives it, trimmed: the first line that is not blank, a heading, a fence, a quote,
+# a comment or "---", its list mark and its emphasis off, at most 300 units. GL: its line, 0 when it has none.
+function goalline(   i, l) {
+  for (i = 1; i <= NG; i++) {
+    l = jstrim(blanks(G[i]))
+    if (l == "" || l ~ /^(#|```|~~~|>|<!--|---)/) continue
+    sub(/^([-*+]|[0-9]+[.)]) /, "", l)
+    gsub(/\*\*|__|`/, "", l)
+    l = blanks(l)
+    if (units(l) > 300) l = substr(l, 1, cutat(l, 300) - 1)
+    GL = i
+    return jstrim(l)
+  }
+  GL = 0
+  return ""
+}
 END {
   if (failed) exit 1
+  # The plan's goal is the project's: an Owner line whose goal is not GOAL.md's goal line is not posted (D203).
+  if (HASG) {
+    gl = goalline()
+    if (!GL) fail("Cannot post the plan: its Owner line has a goal, and aisle/GOAL.md " (NG ? "has no goal line" : "is missing or empty") ".\n  aisle/PLAN.md line " OWN ", the Owner line's goal: \"" OG "\"\nFix aisle/GOAL.md: write the project's goal on its first line, in the same words, and run this again.")
+    if (OG "" != gl "") fail("Cannot post the plan: the goal on its Owner line is not the project's goal, aisle/GOAL.md's goal line.\n  aisle/PLAN.md line " OWN ", the Owner line's goal: \"" OG "\"\n  aisle/GOAL.md line " GL ": \"" gl "\"\nFix aisle/PLAN.md: write the Owner line's goal as aisle/GOAL.md line " GL ", word for word (| goal: \"<that line>\"), and run this again.")
+  }
   # The plan.
   nb = 1; KN[1] = "Plan"; take("./PLAN.md", 1); trimend(1)
   if (BC[1] == 0) fail("No plan at " where "/PLAN.md.")

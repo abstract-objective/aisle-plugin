@@ -11,11 +11,14 @@
 // what they found. When the job is missing or names no job, every rule allows before it reads anything else: the gate
 // does nothing in a chat with no .aisle-job (D113).
 //
-// Inert: nothing imports this file yet, and hooks.json names no matcher for it. Job cl4 wires the matchers to gate(),
-// startContext(), editLine() and resumeNote(); job cl6's foreman calls foremanStart() and foremanTick().
+// Wired by job cl4: hooks.json runs this file's runner (section 12) on SessionStart, SubagentStart, SubagentStop,
+// PreToolUse and Stop, and only in a folder that holds an .aisle-job; nothing imports the file. It serves gate() and
+// startContext(). editLine() and resumeNote() wait: their carrier, additionalContext on PreToolUse and PostToolUse, is
+// not among the facts job cl1 measured (research/R30-core-loop/hooks-measured.md). Job cl6's foreman calls
+// foremanStart() and foremanTick().
 //
-// It imports nothing. The plugin ships alone, from its own repository, so it cannot reach engine/, and node:path's
-// resolve reads the process's folder. What it needs from engine/aisle/chain.mjs (the job file) and
+// Above section 12 it imports nothing. The plugin ships alone, from its own repository, so it cannot reach engine/, and
+// node:path's resolve reads the process's folder. What it needs from engine/aisle/chain.mjs (the job file) and
 // engine/aisle/oversee.mjs (what "under owns" means, a path in .git, the plan's own files) is copied below, and
 // test/gate.test.mjs pins every copy to its source.
 
@@ -918,7 +921,7 @@ export const RULES = Object.freeze([
     },
   },
   {
-    key: 'tokens', name: 'budget', gateName: 'tokens per job', line: 11, read: 'tokens', value: Object.freeze({ context: 2000000, output: 32000 }),
+    key: 'tokens', name: 'budget', gateName: 'tokens per job', line: 11, read: 'tokens', value: Object.freeze({ context: 170000000, output: 480000 }),
     event: 'PreToolUse', tools: '*', mode: 'closed', waits: 'the hook\'s median milliseconds',
     check: (ctx) => {
       const { state, limit, id, say } = ctx;
@@ -1260,7 +1263,7 @@ export function editLine({ event = {}, job = null, state = {} } = {}) {
 // point, keepStop(), since every gate rule allows at once with no .aisle-job, and this one acts on any known goal (3a).
 // The caller (job kg4, with kg9's goal lookups) reads the files, the clock and the transcript and passes what it found;
 // nothing here reads them. GATE.md lines 25 to 28 are written by the keeper in kg4; until then the numbers below hold.
-// Inert like the rest of this file: nothing imports it.
+// Inert: the hook's runner (section 12) does not call it; job kg4 wires it.
 
 /** The lines of aisle/GATE.md the keep rule's answers name (kg4 writes them after line 24). */
 export const KEEP_LINES = Object.freeze({ keep: 25, noProgress: 26, perJob: 27, perChat: 28 });
@@ -1273,7 +1276,7 @@ export const LIMIT_PHRASES = Object.freeze(['stop', 'pause', 'hold on', 'wait', 
 /** The proof tools/oversee.mjs --dry-run --proof writes at the worktree's root (job kg3). */
 export const PROOF_FILE = '.aisle-job.proof';
 
-// -- SHA-256 and HMAC-SHA256, written out: this file imports nothing, not even a node: module (test/gate.test.mjs).
+// -- SHA-256 and HMAC-SHA256, written out: the rules import nothing, not even a node: module (test/gate.test.mjs).
 const K256 = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
   0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
@@ -1769,5 +1772,357 @@ export function keepStop({ event = {}, goal = null, state = {}, hold = null, lim
     return { decision: 'block', case: 'held', message: keepReason({ goal, p, state: st, wall }), line: KEEP_LINES.keep, next, log: { case: 'held', job: cut(goal.id, 40), status: p.status, ...counts, blocks: next.blocks, jobBlocks: next.jobBlocks } };
   } catch (e) {
     return allow('error', KEEP_LINES.keep, { log: { error: cut(e?.message || String(e), 120) } });
+  }
+}
+
+// ---- 11. The hook's answers (job cl4) ------------------------------------------------------------------------------
+//
+// Job cl4 wires the rules above to Claude Code's hooks, as job cl1 measured them on Claude Code 2.1.308
+// (research/R30-core-loop/hooks-measured.md): a PreToolUse deny stops an Agent spawn and a Workflow run (§1), SubagentStart's
+// additionalContext reaches the subagent (§2), SessionStart fires after a compaction with source "compact" and its context
+// reaches the next request (§4), and a claude -p run loads the plugin's hooks (§5). TaskCompleted blocks as well (§3), but
+// no rule rides it (revise.md T8), so it is not wired. Pure, like the rest: the runner (12) reads and passes.
+
+/**
+ * The one command every gate hook in hooks.json runs. The shell looks for .aisle-job in the chat's project folder
+ * (CLAUDE_PROJECT_DIR) and in the hook's own folder, and ends at once, printing nothing, when neither holds one: a chat
+ * without a job pays only bash starting, and node never starts (D113). Where one is, node runs the runner below.
+ */
+export const HOOK_COMMAND = '[ -e "$CLAUDE_PROJECT_DIR/.aisle-job" ] || [ -e .aisle-job ] || exit 0; exec node "${CLAUDE_PLUGIN_ROOT}/hooks/gate.mjs" hook';
+/** The events the gate's hooks run on; any other event, the runner leaves alone. */
+export const HOOK_EVENTS = Object.freeze(['SessionStart', 'SubagentStart', 'SubagentStop', 'PreToolUse', 'Stop']);
+/** The job's two files the runner writes, beside .aisle-job (both in WORKER_FILES: gitignored, never merged). */
+export const USAGE_FILE = '.aisle-job.usage';
+export const LOG_FILE = '.aisle-job.log';
+
+const count = (n) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0);
+const USAGE_IDS = 64;
+
+/**
+ * A transcript's text (whole JSONL lines) → its tokens added to `prior` ({ context, output, ids }): one count per model
+ * reply, as research/R20-aisle-system/sample-tokens.mjs counts (Claude Code writes one line per content block, each with
+ * the reply's message.id and usage). Context is input + cache read + cache write, output is output: the units of
+ * aisle/GATE.md line 11 (revise.md T9). A reply seen again with larger numbers adds only the difference; the last
+ * USAGE_IDS replies are kept for that, so a tail read from a kept offset counts as a whole read does.
+ */
+export function tallyUsage(text, prior = {}) {
+  let context = count(prior.context), output = count(prior.output);
+  const ids = Array.isArray(prior.ids) ? prior.ids.filter(Array.isArray).map((x) => [String(x[0]), count(x[1]), count(x[2])]) : [];
+  for (const line of String(text ?? '').split('\n')) {
+    if (!line.includes('"assistant"')) continue;
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    const m = o && o.type === 'assistant' ? o.message : null;
+    const u = m && m.usage;
+    if (!u || typeof u !== 'object') continue;
+    const c = count(u.input_tokens) + count(u.cache_read_input_tokens) + count(u.cache_creation_input_tokens);
+    const out = count(u.output_tokens);
+    const id = String(m.id || o.requestId || o.uuid || '');
+    const seen = id ? ids.find((x) => x[0] === id) : null;
+    if (seen) {
+      if (c > seen[1]) { context += c - seen[1]; seen[1] = c; }
+      if (out > seen[2]) { output += out - seen[2]; seen[2] = out; }
+      continue;
+    }
+    context += c;
+    output += out;
+    if (id) { ids.push([id, c, out]); if (ids.length > USAGE_IDS) ids.shift(); }
+  }
+  return { context, output, ids };
+}
+
+/** The job log's lines (JSONL) → those of this job as it was taken now (a job taken again counts afresh). */
+function jobLog(text, { job, taken }) {
+  const out = [];
+  for (const line of String(text ?? '').split('\n')) {
+    if (!line.trim()) continue;
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (o && o.job === job && o.taken === taken) out.push(o);
+  }
+  return out;
+}
+
+/**
+ * How many of this job's subagents are alive in this session, from the SubagentStart and SubagentStop lines the hooks
+ * logged (part 1b §1b). A stop with no start, the compaction's own forked agent (an agent_id and an empty agent_type, cl1
+ * §4), counts nothing; a session's subagents are its own, so one that died leaves none alive in the next.
+ */
+export function subagentsAlive(logText, { job, taken, session }) {
+  const live = new Set();
+  for (const o of jobLog(logText, { job, taken })) {
+    if (o.session !== session || !o.agent_id) continue;
+    if (o.ev === 'subagent-start' && o.agent_type) live.add(o.agent_id);
+    else if (o.ev === 'subagent-stop') live.delete(o.agent_id);
+  }
+  return live.size;
+}
+
+/** How many workflows this job has started (the Workflow calls the gate let through), for a GATE.md that allows some. */
+export const workflowsStarted = (logText, { job, taken }) => jobLog(logText, { job, taken }).filter((o) => o.ev === 'workflow').length;
+
+/** `git status --porcelain` → whether the worktree holds a change, the worker's own files (WORKER_FILES) aside. */
+export function dirtyOf(porcelain) {
+  return String(porcelain ?? '').split(/\r?\n/).some((l) => {
+    if (l.length < 4) return false;
+    let p = l.slice(3);
+    if (p.includes(' -> ')) p = p.slice(p.lastIndexOf(' -> ') + 4);
+    return !WORKER_FILES.includes(p.replace(/^"(.*)"$/, '$1'));
+  });
+}
+
+/**
+ * The gate's result → what the hook prints: PreToolUse's deny as JSON with exit 0 (cl1 §1: an exit 2 shows the model the
+ * hook's own command line), Stop's hold as decision "block", and nothing at all for an allow. Never "allow": that would
+ * skip the person's own permission prompt. A note (fail-open, or a "guide" line) goes to the log, not to the chat.
+ */
+export function hookAnswer(event, res) {
+  if (!res || res.decision !== 'deny' || !res.message) return '';
+  if (event?.hook_event_name === 'PreToolUse') return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: res.message } });
+  if (event?.hook_event_name === 'Stop') return JSON.stringify({ decision: 'block', reason: res.message });
+  return '';
+}
+
+/** startContext()'s text → what SessionStart and SubagentStart print, as cl1 measured it reaching the model, or nothing. */
+export function startAnswer(event, context) {
+  const name = event?.hook_event_name;
+  if (!context || (name !== 'SessionStart' && name !== 'SubagentStart')) return '';
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: name, additionalContext: context } });
+}
+
+/**
+ * A hook's transcript_path → the session's own transcript and its subagents' folder (Claude Code 2.1 writes a subagent's
+ * replies to <session>/subagents/agent-<id>.jsonl beside <session>.jsonl), with "/" for every separator.
+ */
+export function transcriptFilesOf(transcriptPath) {
+  const p = String(transcriptPath ?? '').replace(/\\/g, '/');
+  const main = /\/subagents\/agent-[^/]+\.jsonl$/.test(p) ? `${p.replace(/\/subagents\/agent-[^/]+\.jsonl$/, '')}.jsonl` : p;
+  return { main, subagents: `${main.replace(/\.jsonl$/, '')}/subagents` };
+}
+
+/** A commit command that also commits unstaged changes (-a, -am, --all), so its scan reads the diff against HEAD too. */
+const COMMIT_ALL = /(?:^|\s)(?:-(?!-)[A-Za-z]*a[A-Za-z]*|--all)(?=\s|$)/;
+
+// ---- 12. The hook's runner (job cl4): the one part of this file that reads files, the clock and the environment -----
+//
+// hooks.json's HOOK_COMMAND runs `node gate.mjs hook`, and only in a folder that holds an .aisle-job. It reads the
+// event (stdin); .aisle-job; aisle/GATE.md from the keeper's clone, never the worktree's own copy (cl4a/wishes.md 7); the
+// transcript's tail since the offset kept in .aisle-job.usage (wishes 3); the job log, for the live subagents; the
+// worktree's top folders; the staged diff on a commit (wishes 2); git status and RESUME.md's age at a stop. It writes
+// .aisle-job.usage and .aisle-job.log and nothing else. A fact it cannot read is passed as missing, so each rule holds
+// its own mode, as part 1b §1b says (closed: deny; open: allow, and logged). Anything else that goes wrong ends the hook
+// with exit 0 and no answer, so a crash never blocks a call. Nothing here runs when the file is imported.
+
+if (typeof process === 'object' && process.argv[2] === 'hook' && /gate\.mjs$/i.test(String(process.argv[1] || ''))) {
+  runHook().then((code) => { process.exitCode = code; }, () => { process.exitCode = 0; });
+}
+
+async function runHook() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  let event;
+  try { event = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return 0; }
+  if (!event || typeof event !== 'object' || Array.isArray(event) || !HOOK_EVENTS.includes(event.hook_event_name)) return 0;
+  if (event.hook_event_name === 'PreToolUse' && typeof event.tool_name !== 'string') return 0;
+  const fs = await import('node:fs');
+  const found = findJob(fs, [event.cwd, process.cwd(), process.env.CLAUDE_PROJECT_DIR]);
+  if (!found) return 0;
+  const io = { fs, path: await import('node:path'), os: await import('node:os'), cp: await import('node:child_process'), event, ...found, now: Date.now(), session: String(event.session_id ?? '') };
+  try {
+    const out = answer(io);
+    if (out) process.stdout.write(`${out}\n`);
+  } catch (e) {
+    note(io, { ev: 'error', error: cut(e?.message || String(e), 120) });
+  }
+  return 0;
+}
+
+/** The first folder of `dirs` whose .aisle-job names a job → { root, job }, or null. */
+function findJob(fs, dirs) {
+  for (const d of dirs) {
+    if (typeof d !== 'string' || !d.trim()) continue;
+    const root = d.trim().replace(/(?<=[^:\\/])[\\/]+$/, '');
+    let text;
+    try { text = fs.readFileSync(`${root}/${JOB_FILE}`, 'utf8'); } catch { continue; }
+    const job = readJob(text);
+    if (job) return { root, job };
+  }
+  return null;
+}
+
+/** One line in the job log: when, which job and session, what; never a tool's input or a message's text. */
+function note(io, o) {
+  try {
+    io.fs.appendFileSync(`${io.root}/${LOG_FILE}`, `${JSON.stringify({ at: new Date(io.now).toISOString(), job: io.job.id, taken: io.job.taken, session: io.session, ...o })}\n`);
+  } catch {
+    // The log is the measurement's, not the gate's: a call is never refused for it.
+  }
+}
+
+/** The event → what the hook prints. */
+function answer(io) {
+  const { event, job } = io;
+  const name = event.hook_event_name;
+  const agent = () => ({ agent_id: cut(event.agent_id ?? '', 80), agent_type: cut(event.agent_type ?? '', 80) });
+  if (name === 'SessionStart') {
+    const context = startContext({ event, job });
+    const g = keeperGate(io);
+    // The dose (revise.md T1): each start that served the packet; and the rules file's problems (cl4a/wishes.md 10).
+    note(io, { ev: 'start', source: cut(event.source ?? '', 20), served: context.length, ...(g.problems.length ? { gateProblems: g.problems.map((p) => cut(p, 120)) } : {}) });
+    return startAnswer(event, context);
+  }
+  if (name === 'SubagentStart') {
+    note(io, { ev: 'subagent-start', ...agent() });
+    return startAnswer(event, startContext({ event, job }));
+  }
+  if (name === 'SubagentStop') {
+    note(io, { ev: 'subagent-stop', ...agent() });
+    return '';
+  }
+  const state = name === 'Stop' ? stopState(io) : toolState(io);
+  const res = gate({ event, job, state, gate: keeperGate(io).gate });
+  const tool = name === 'Stop' ? 'Stop' : cut(event.tool_name, 80);
+  for (const n of res.notes || []) note(io, { ev: 'note', rule: n.rule, line: n.line, tool, ...(n.failed ? { failed: true } : {}), ...(n.guide ? { guide: true } : {}) });
+  if (res.decision === 'deny') note(io, { ev: 'deny', rule: res.rule, line: res.line, tool, ...(res.failed ? { failed: true } : {}), ...(event.agent_id ? agent() : {}) });
+  else if (name === 'PreToolUse' && event.tool_name === 'Workflow') note(io, { ev: 'workflow' });
+  return hookAnswer(event, res);
+}
+
+const NO_GATE = Object.freeze({ gate: null, problems: [] });
+/**
+ * The rules from the keeper's clone (cl4a/wishes.md 7: the worktree's own aisle/GATE.md is the worker's to touch): the
+ * main clone the worktree's .git file points to, or the folder itself when it is that clone. None found: null, AO's
+ * numbers (pinned by test/gate.test.mjs to AO's file).
+ */
+function keeperGate({ fs, path, root }) {
+  try {
+    const dotGit = path.join(root, '.git');
+    let main = root;
+    if (!fs.statSync(dotGit).isDirectory()) {
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, 'utf8'));
+      if (!m) return NO_GATE;
+      const gitdir = path.resolve(root, m[1]);
+      const common = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim());
+      if (path.basename(common) !== '.git') return NO_GATE;
+      main = path.dirname(common);
+    }
+    const g = parseGate(fs.readFileSync(path.join(main, GATE_FILE), 'utf8'));
+    return { gate: g, problems: g.problems };
+  } catch {
+    return NO_GATE;
+  }
+}
+
+/** What the rules need on a PreToolUse call (cl4a/wishes.md 4), each read only for the tools that use it. */
+function toolState(io) {
+  const { fs, os, event, root, job } = io;
+  const tool = event.tool_name;
+  const state = { root };
+  const t = countTokens(io);
+  if (t.error) state.tokensError = t.error;
+  else state.tokens = t.tokens;
+  if (SHELL_TOOLS.has(tool) || EDIT_TOOLS.has(tool)) {
+    state.tempDirs = [...new Set([os.tmpdir(), process.env.TEMP, process.env.TMP, process.env.TMPDIR].filter((d) => typeof d === 'string' && d.trim()))];
+  }
+  if (SHELL_TOOLS.has(tool)) {
+    try { state.topFolders = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { /* the rule logs it */ }
+    const command = String(event.tool_input?.command ?? '');
+    if (/\bcommit\b/.test(command)) {
+      const hits = stagedSecrets(io, COMMIT_ALL.test(command));
+      if (typeof hits === 'number') state.scan = { hits };
+    }
+  }
+  if (tool === 'Agent' || tool === 'Task' || tool === 'Workflow') {
+    let log = null;
+    try { log = fs.readFileSync(`${root}/${LOG_FILE}`, 'utf8'); } catch (e) { if (e?.code === 'ENOENT') log = ''; }
+    if (log !== null) {
+      state.subagentsAlive = subagentsAlive(log, { job: job.id, taken: job.taken, session: io.session });
+      state.workflows = workflowsStarted(log, { job: job.id, taken: job.taken });
+    }
+  }
+  return state;
+}
+
+/** What the stop rule needs: whether the worktree holds a change (git status, the worker's files aside) and RESUME.md's age. */
+function stopState({ fs, cp, root, now }) {
+  const state = { root };
+  try { state.resumeAgeMinutes = (now - fs.statSync(`${root}/RESUME.md`).mtimeMs) / 60000; } catch (e) { if (e?.code === 'ENOENT') state.resumeAgeMinutes = null; }
+  if (fs.existsSync(`${root}/.git`)) {
+    const r = cp.spawnSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=normal'], { encoding: 'utf8', timeout: 15000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    if (r.status === 0) state.dirty = dirtyOf(r.stdout);
+  }
+  return state;
+}
+
+/** The secrets in what a commit would take, by diffSecretHits: the staged diff, and the one against HEAD on -a. */
+function stagedSecrets({ fs, cp, root }, all) {
+  if (!fs.existsSync(`${root}/.git`)) return undefined;
+  let hits = 0;
+  for (const args of all ? [['--cached'], ['HEAD']] : [['--cached']]) {
+    const r = cp.spawnSync('git', ['-C', root, 'diff', '--no-color', '--no-ext-diff', ...args], { encoding: 'utf8', timeout: 8000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    if (r.status !== 0) return undefined;
+    hits = Math.max(hits, diffSecretHits(r.stdout));
+  }
+  return hits;
+}
+
+/**
+ * The job's tokens so far → { tokens } or { error }: the session's transcript and its subagents', each read from the
+ * offset .aisle-job.usage keeps for it (part 1b §1b), for this job as taken now. A transcript not written yet counts 0.
+ */
+function countTokens({ fs, event, root, job }) {
+  const tp = event.transcript_path;
+  if (typeof tp !== 'string' || !tp.trim()) return { error: 'the hook was given no transcript_path' };
+  const { main, subagents } = transcriptFilesOf(tp);
+  const files = [main];
+  try {
+    for (const f of fs.readdirSync(subagents)) if (/\.jsonl$/i.test(f)) files.push(`${subagents}/${f}`);
+  } catch (e) {
+    if (e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR') return { error: `the subagents' transcripts cannot be listed (${cut(e?.code || e?.message, 30)})` };
+  }
+  const usagePath = `${root}/${USAGE_FILE}`;
+  let usage = null;
+  try { usage = JSON.parse(fs.readFileSync(usagePath, 'utf8')); } catch { /* none yet: from 0 */ }
+  if (!usage || usage.job !== job.id || usage.taken !== job.taken || !usage.files || typeof usage.files !== 'object') usage = { job: job.id, taken: job.taken, files: {} };
+  const fresh = () => ({ offset: 0, context: 0, output: 0, ids: [] });
+  try {
+    for (const f of files) {
+      let rec = usage.files[f] && typeof usage.files[f].offset === 'number' ? usage.files[f] : fresh();
+      let size;
+      try { size = fs.statSync(f).size; } catch (e) { if (e?.code === 'ENOENT' && !rec.offset) continue; throw e; }
+      if (size < rec.offset) rec = fresh();
+      if (size > rec.offset) rec = readTail(fs, f, rec, size);
+      usage.files[f] = rec;
+    }
+  } catch (e) {
+    return { error: `the transcript cannot be read (${cut(e?.code || e?.message || String(e), 40)})` };
+  }
+  const tmp = `${usagePath}.${process.pid}.tmp`;
+  try { fs.writeFileSync(tmp, JSON.stringify(usage)); fs.renameSync(tmp, usagePath); } catch { try { fs.unlinkSync(tmp); } catch { /* gone */ } }
+  let context = 0, output = 0;
+  for (const r of Object.values(usage.files)) { context += count(r.context); output += count(r.output); }
+  return { tokens: { context, output } };
+}
+
+/** A transcript from `rec.offset` to `size` → the kept tally, moved on to the last whole line read. */
+function readTail(fs, file, rec, size) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    let at = rec.offset, tally = rec, carry = Buffer.alloc(0);
+    while (at < size) {
+      const n = Math.min(8 * 1024 * 1024, size - at);
+      const buf = Buffer.alloc(n);
+      const got = fs.readSync(fd, buf, 0, n, at);
+      if (got <= 0) break;
+      at += got;
+      const all = carry.length ? Buffer.concat([carry, buf.subarray(0, got)]) : buf.subarray(0, got);
+      const nl = all.lastIndexOf(10);
+      if (nl < 0) { carry = all; continue; }
+      tally = tallyUsage(all.subarray(0, nl + 1).toString('utf8'), tally);
+      carry = all.subarray(nl + 1);
+    }
+    return { offset: at - carry.length, context: tally.context, output: tally.output, ids: tally.ids };
+  } finally {
+    fs.closeSync(fd);
   }
 }

@@ -57,7 +57,7 @@ project for?" Use their words as the goal. Do not ask anything else before the d
 deeper for each: Owner, Overseer, Domain, Sub-domain, Job. Every Job is one line:
 
 ```text
-Owner: <your user's name>
+Owner: <your user's name> | goal: "<GOAL.md line 1>"
   Overseer: <who runs it day to day: a person, or "AIsle chat (AI)">
     Domain: <a big area, from the project's own folders or parts>
       Sub-domain: <a smaller area>
@@ -86,8 +86,8 @@ Owner: <your user's name>
 ## 3b. The company around it: what the plan misses
 
 A plan built from the project's folders has the code's areas and none of the company around it (D128). Check
-it with the gap check this skill carries, `gap-check.mjs` in this skill's base directory, which reads only
-`aisle/PLAN.md` and prints, writing nothing:
+it with the gap check this skill carries, `gap-check.mjs` in this skill's base directory, which reads
+`aisle/PLAN.md` and `aisle/GOAL.md` and prints, writing nothing:
 `node "${CLAUDE_PLUGIN_ROOT}/skills/bring-project/gap-check.mjs" --dir "<the project's folder>"`
 It names each area a software project needs now that has no job (the website, docs, a support channel, a
 trust page and others), each with one first job. If `node` cannot run here, skip this step and say so.
@@ -105,6 +105,8 @@ and on what evidence, and the three biggest open jobs. Count the way the plan pa
 the percent done are over the high and normal jobs only, and low and optional jobs are said apart
 ("19 jobs, 21% done, + 1 optional"). Ask: "Post this plan to the AIsle room?" If they want changes,
 change the files and show them again.
+
+With no room, write the files and stop; every chat in this folder gets the goal from aisle/GOAL.md.
 
 On a yes:
 - Find the room with `whoami`; its `Conversation:` line names it: `(room id <id>)` after the title.

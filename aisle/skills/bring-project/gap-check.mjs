@@ -6,6 +6,8 @@
 //   node gap-check.mjs --dir <the project's folder>            the missing now-areas, each with its first job
 //   node gap-check.mjs --dir <the project's folder> --add P5   the plan lines for those areas, to paste
 // gaps.mjs and company-map.mjs are the AO engine's own files (engine/aisle/), copied here byte for byte (a test).
+// First, the goal (D203, job gf2b): it reads aisle/GOAL.md too, and says an Owner line with no goal, a GOAL.md line 1
+// over 200 characters, and an Owner goal that is not that line. A plan that has its goal adds no line.
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -28,8 +30,10 @@ export function readTree(text) {
     if (!kind) continue;
     const indent = m[1].replace(/\t/g, '  ').length;
     const [title, ...fields] = m[4].split(/\s+\|\s+/);
-    const node = { kind, id: kind === 'Job' ? m[3].trim() : '', title: title.trim(), indent, parent: null, closed: null, parked: null, step: '', waitNote: '' };
+    const node = { kind, id: kind === 'Job' ? m[3].trim() : '', title: title.trim(), indent, parent: null, closed: null, parked: null, step: '', waitNote: '', goal: null };
     for (const f of fields) {
+      const gm = /^goal\s*:\s*(.*)$/i.exec(f.trim());
+      if (gm) { node.goal = readGoal(gm[1]); continue; }
       const fm = /^(closed|parked|blocks|step)\b\s*:?\s*(.*)$/i.exec(f.trim());
       if (!fm) continue;
       const key = fm[1].toLowerCase();
@@ -81,13 +85,46 @@ export function addLines(text, ids) {
   return { lines, refused, notes };
 }
 
-export function report(text, { file = 'aisle/PLAN.md', self = 'gap-check.mjs', dir = '.' } = {}) {
+// The project's goal, every chat's first line (D203): aisle/GOAL.md line 1 at most this many characters. The engine's
+// PROJECT_GOAL_MOST; a test holds the two equal once the engine has it.
+export const PROJECT_GOAL_MOST = 200;
+// readGoal's rule (engine/aisle/plan.mjs): a goal field's words, the quotes around them off.
+export function readGoal(text) {
+  const t = String(text ?? '').trim();
+  const q = t.length >= 2 && '"“'.includes(t[0]) && '"”'.includes(t.at(-1));
+  return (q ? t.slice(1, -1) : t).trim();
+}
+// GOAL.md → its goal line, whole: the engine's goalLine before its cut at 300 (a test holds the two to the same lines),
+// so a line of 350 characters is said as 350. This file runs in other people's projects, where the engine is not.
+export function goalLineWhole(text) {
+  for (const raw of String(text ?? '').replace(/^﻿/, '').split(/\r?\n/)) {
+    const l = raw.trim();
+    if (!l || /^(#|```|~~~|>|<!--|---)/.test(l)) continue;
+    return l.replace(/^(?:[-*+]|\d+[.)])\s+/, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ');
+  }
+  return '';
+}
+// The report's goal lines, before the company map's. `goal` is aisle/GOAL.md's text, or null when there is none.
+export function goalNotes(text, goal, file = 'aisle/PLAN.md') {
+  const owner = readTree(text).nodes.find((n) => n.kind === 'Owner');
+  const line = goal == null ? '' : goalLineWhole(goal);
+  const chars = [...line].length;
+  const out = [];
+  if (owner && !owner.goal) out.push(`The Owner line of ${file} has no goal: write | goal: "<aisle/GOAL.md line 1>" on it, so every chat gets the project's goal first.`);
+  if (chars > PROJECT_GOAL_MOST) out.push(`aisle/GOAL.md line 1, the project's goal, is ${chars.toLocaleString('en-US')} characters: it should be ${PROJECT_GOAL_MOST} at most, so every chat gets it whole.`);
+  if (owner?.goal && line && owner.goal !== line.trim()) out.push(`The Owner line's goal in ${file} is not aisle/GOAL.md line 1, the project's goal: write it as that line, word for word.`);
+  return out;
+}
+
+export function report(text, { file = 'aisle/PLAN.md', self = 'gap-check.mjs', dir = '.', goal = null } = {}) {
   const list = offers(text);
   const rest = unoffered(text);
+  const first = goalNotes(text, goal, file);
   const head = `The company map (${COMPANY_MAP.areas.length} areas a software product company needs) against ${file}:`;
   const also = rest.length ? [`Also with no job, and no first job to offer: ${rest.map((r) => `${r.id} ${r.name}`).join(', ')}.`] : [];
-  if (!list.length) return [`${head} every area this project needs now that has a first job to offer has a job. Nothing to offer.`, ...also].join('\n');
+  if (!list.length) return [...first, `${head} every area this project needs now that has a first job to offer has a job. Nothing to offer.`, ...also].join('\n');
   return [
+    ...first,
     `${head} ${list.length === 1 ? '1 area this project needs now has' : `${list.length} areas this project needs now have`} no job.`,
     ...list.map((o) => `- ${o.id} ${o.name} (${DEPT_NAMES[o.dept]})${o.covered.length ? `, though ${o.covered.join(' and ')} has a job` : ''}: first job "${o.job.title}", ${o.job.hours} ${o.job.hours === '1' ? 'hour' : 'hours'}, optional until kept.`),
     ...also,
@@ -107,6 +144,8 @@ if (isMain) {
     console.log(`No aisle/PLAN.md in ${dir}: write the plan first, then run the check.`);
     process.exit(1);
   }
+  let goal = null;
+  try { goal = readFileSync(join(dir, 'aisle', 'GOAL.md'), 'utf8'); } catch { /* no GOAL.md: its line is not checked */ }
   const add = opt('--add');
   if (add !== null) {
     const { lines, refused, notes } = addLines(text, add);
@@ -114,5 +153,5 @@ if (isMain) {
     if (lines.length) console.log(`# At the end of the tree:\n${lines.join('\n')}`);
     for (const n of notes) console.log(`# At the end of the existing "${n.under}":\n${n.lines.join('\n')}`);
   } else if (args.includes('--json')) console.log(JSON.stringify(offers(text), null, 2));
-  else console.log(report(text, { self: process.argv[1], dir }));
+  else console.log(report(text, { self: process.argv[1], dir, goal }));
 }
