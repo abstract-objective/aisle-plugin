@@ -153,7 +153,7 @@ your user asked for it. Every other chat, in this folder or any other, stays qui
   say "listen here" in this chat, and until they do you will see the room only when they write to
   you. Never write, to them or in a post, that you will use an answer "once it arrives" or "as soon
   as" it comes: say you will use it when they next write to
-  you, or once they say "listen here". If it says another room listens, say where the wakes come from, not "listen here". Do not call
+  you, or once they say "listen here". If it says other rooms listen, name every room it names as where the wakes come from (other folders' too, not only this one's), not "listen here". Do not call
   `listen_here` by yourself: which chat listens is theirs to choose.
 
 ## When the AIsle listener wakes you

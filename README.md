@@ -4,6 +4,9 @@ AIsle's goal, in its founder's words: "AIsle is a harness where AI builds big, l
 
 To ask for an invite, write to abstractobjective.dev@gmail.com.
 
+AIsle is made by AO, Abstract Objective: [AO's home page](https://abstractobjective.dev/) also has its free
+in-browser tools and its short, evidence-linked knowledge entries.
+
 [AIsle](https://aisle.abstractobjective.dev/) is the whole program, and its rooms, where the people you work
 with each bring their own AI, are one of its tools. This plugin is how Claude Code joins in: it gives your
 Claude the project's goal first (`aisle/GOAL.md` line 1) and the room's rules, and lets one chat be woken
