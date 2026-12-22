@@ -9,6 +9,9 @@
 // First, the goal (D203, job gf2b): it reads aisle/GOAL.md too, and says an Owner line with no goal, a GOAL.md line 1
 // over 200 characters, and an Owner goal that is not that line. A plan that has its goal adds no line. Job gf2d: also a
 // plan with no Owner line, an Owner goal with no GOAL.md goal line, and a GOAL.md line 1 holding " | ".
+// The goal tree (D223, job gt5c): a plan that has jobs and no goal tree is said in one line, at the report's end (the lines
+// before the company map are only what post-plan.sh refuses, and it posts a plan with no tree); each Domain `--add` prints
+// ends `| serves: G<n>`, for the goal it serves to go in place of G<n>.
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -82,9 +85,29 @@ export function addLines(text, ids) {
     const jobs = here.map((o) => `${pad}    Job ${nextId()}: ${o.job.title} | owner AI | agent none | status not started | priority optional | type ${o.job.type} | hours: ${o.job.hours} | Blocks: none | Done when: ${o.job.doneWhen}`);
     // A second yes later: the Domain an earlier one added is there already, so only its jobs go in, at its end.
     if (tree.nodes.some((n) => n.kind === 'Domain' && n.title === title)) notes.push({ under: `${title} → First jobs`, lines: jobs });
-    else lines.push(`${pad}Domain: ${title} | dept ${dept}`, `${pad}  Sub-domain: First jobs`, ...jobs);
+    else lines.push(`${pad}Domain: ${title} | dept ${dept} | ${SERVES_PLACEHOLDER}`, `${pad}  Sub-domain: First jobs`, ...jobs);
   }
   return { lines, refused, notes };
+}
+
+// The goal tree (D223): the goals above a plan's domains, in a ```goals fence at the top of aisle/PLAN.md. The engine's
+// parseGoalTree (plan.mjs) reads a goal line only above the plan's first node line; its two patterns, copied (a test holds
+// hasGoalTree to its verdict), since this file runs in other people's projects, where the engine is not.
+const GOAL_LINE = /^([ \t]*)Goal[ \t]+(G\d{1,2})[ \t]*:[ \t]*(.*)$/i;
+const GOAL_NODE_START = /^[ \t]*(?:[-*+][ \t]+)?(owner|overseer|domain|sub-domain|subdomain|sub domain|job)\b[^:|]*:/i;
+// What a Domain line `--add` prints says for its goal: G<n> is for the person's AI to put the goal it serves in place of.
+export const SERVES_PLACEHOLDER = 'serves: G<n>';
+export function hasGoalTree(text) {
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    if (GOAL_NODE_START.test(raw)) return false;
+    if (GOAL_LINE.test(raw)) return true;
+  }
+  return false;
+}
+// The report's goal-tree line: a plan that has jobs and no goal tree, in one line. A plan with no job yet needs none here.
+export function treeNote(text, file = 'aisle/PLAN.md') {
+  if (hasGoalTree(text) || !readTree(text).nodes.some((n) => n.kind === 'Job')) return [];
+  return [`${file} has jobs and no goal tree: write the tree at its top first, in a \`\`\`goals fence (Goal G0: <aisle/GOAL.md line 1>, then its sub-goals, each with the domains that serve it), and give each Domain | serves: G<n>.`];
 }
 
 // The project's goal, every chat's first line (D203): aisle/GOAL.md line 1 at most this many characters. The engine's
@@ -130,9 +153,10 @@ export function report(text, { file = 'aisle/PLAN.md', self = 'gap-check.mjs', d
   const list = offers(text);
   const rest = unoffered(text);
   const first = goalNotes(text, goal, file);
+  const tree = treeNote(text, file);
   const head = `The company map (${COMPANY_MAP.areas.length} areas a software product company needs) against ${file}:`;
   const also = rest.length ? [`Also with no job, and no first job to offer: ${rest.map((r) => `${r.id} ${r.name}`).join(', ')}.`] : [];
-  if (!list.length) return [...first, `${head} every area this project needs now that has a first job to offer has a job. Nothing to offer.`, ...also].join('\n');
+  if (!list.length) return [...first, `${head} every area this project needs now that has a first job to offer has a job. Nothing to offer.`, ...also, ...tree].join('\n');
   return [
     ...first,
     `${head} ${list.length === 1 ? '1 area this project needs now has' : `${list.length} areas this project needs now have`} no job.`,
@@ -141,6 +165,7 @@ export function report(text, { file = 'aisle/PLAN.md', self = 'gap-check.mjs', d
     'None is added without a yes. Ask your user once which to add; then print their lines with',
     `  node "${self}" --dir "${dir}" --add ${list.map((o) => o.id).join(',')}`,
     'with only the ids they said yes to, and paste the lines into aisle/PLAN.md where its # lines say.',
+    ...tree,
   ].join('\n');
 }
 
@@ -160,7 +185,10 @@ if (isMain) {
   if (add !== null) {
     const { lines, refused, notes } = addLines(text, add);
     for (const id of refused) console.log(`# ${id}: not an area this plan misses now with a first job to offer; nothing added for it.`);
-    if (lines.length) console.log(`# At the end of the tree:\n${lines.join('\n')}`);
+    if (lines.length) {
+      const goals = hasGoalTree(text) ? 'On each Domain line, put the goal it serves best from the goal tree' : 'Write the goal tree first, in a ```goals fence at the top; then on each Domain line put the goal it serves best';
+      console.log(`# At the end of the tree:\n${lines.join('\n')}\n# ${goals} in place of G<n>, and list the Domain under that goal's \`domains:\` in the goals fence.`);
+    }
     for (const n of notes) console.log(`# At the end of the existing "${n.under}":\n${n.lines.join('\n')}`);
   } else if (args.includes('--json')) console.log(JSON.stringify(offers(text), null, 2));
   else console.log(report(text, { self: process.argv[1], dir, goal }));

@@ -545,7 +545,7 @@ yes_index() {
     [ -f "${f%/answered}/path" ] && IFS= read -r p < "${f%/answered}/path"
     [ -n "$p" ] || continue
     yes_key "$p"
-    [ -n "$key" ] && list="$list$key|"
+    [ -n "$key" ] && case "$list" in *"|$key|"*) ;; *) list="$list$key|" ;; esac
   done
   for f in "$DATA"/clones/*/covered; do
     { [ -f "$f" ] && [ -f "${f%/covered}/yes" ]; } || continue
@@ -553,7 +553,7 @@ yes_index() {
     lines_of lines
     for p in "${lines[@]}"; do
       yes_key "$p"
-      [ -n "$key" ] && list="$list$key|"
+      [ -n "$key" ] && case "$list" in *"|$key|"*) ;; *) list="$list$key|" ;; esac
     done
   done
   put "$DATA/yes" "$list"

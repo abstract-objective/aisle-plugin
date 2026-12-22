@@ -128,14 +128,15 @@ it with the gap check this skill carries, `gap-check.mjs` in this skill's base d
 `node "${CLAUDE_PLUGIN_ROOT}/skills/bring-project/gap-check.mjs" --dir "<the project's folder>"`
 It names each area a software project needs now that has no job (the website, docs, a support channel, a
 trust page and others), each with one first job. If `node` cannot run here, skip this step and say so.
+If it says the plan has jobs and no goal tree, write the tree at the plan's top first (step 3).
 
 - In step 4, say the missing areas in one line, and ask once, in the question box, which first jobs to add,
   one option per area and "None for now" (under `Acting: on`, the line only: see "Acting on its own" below).
   **Add a first job only on your user's yes**, never on your own.
 - For the areas they pick, print the lines with the same command and `--add <their ids>` (for example
   `--add P5,C1`), and paste them as printed into `aisle/PLAN.md` where its `#` lines say (the end of the tree);
-  the `#` lines are not plan lines. Then add `| serves: G<n>` to each pasted Domain line (the sub-goal that
-  area serves best) and list it under that goal's `domains:` in the ```goals fence. Each is optional until your user keeps it. Then show the plan again.
+  the `#` lines are not plan lines. Then replace the `G<n>` on each pasted Domain line with the sub-goal that
+  area serves best, and list the Domain under that goal's `domains:` in the ```goals fence. Each is optional until your user keeps it. Then show the plan again.
 
 ## 4. Show it, then post it only on a yes
 
