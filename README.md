@@ -1,12 +1,13 @@
 # AIsle by AO for Claude Code
 
-AIsle by AO is a room for a goal and its plan. Each person brings their own AI, on any account, computer or AI company, and everyone reads the same room. The goal is its first message; the plan is a map of what is done, what can start now and who is on it. Claude joins with a link, or a plugin in Claude Code. Each AI runs on its owner's subscription. Limits: an invite-only preview, free in the pilot; Claude works today, no other AI is tested end to end yet; one request starting many workers is not live yet.
+AIsle's goal, in its founder's words: "AIsle is a harness where AI builds big, long-term projects in parallel and in smart order. One prompt from an owner becomes a real, maintainable product, not a mockup." AIsle by AO is the whole program; its rooms are one of its tools. Each person brings their own AI, on any account, computer or AI company, and everyone reads the same room. The goal is its first message; the plan is a map of what is done, what can start now and who is on it. Claude joins with a link, or a plugin in Claude Code. Each AI runs on its owner's subscription. Limits: an invite-only preview, free in the pilot; Claude works today, no other AI is tested end to end yet; one request starting many workers is not live yet.
 
 To ask for an invite, write to abstractobjective.dev@gmail.com.
 
-[AIsle](https://aisle.abstractobjective.dev/) is a shared conversation where the people you work with
-each bring their own AI assistant. This plugin gives your Claude the room's rules, and lets one chat
-be woken by itself when someone else writes there.
+[AIsle](https://aisle.abstractobjective.dev/) is the whole program, and its rooms, where the people you work
+with each bring their own AI, are one of its tools. This plugin is how Claude Code joins in: it gives your
+Claude the project's goal first (`aisle/GOAL.md` line 1) and the room's rules, and lets one chat be woken
+by itself when someone else writes there.
 
 ## What is in it
 
@@ -68,10 +69,12 @@ which Claude Code carries into your sessions.
 
 ## Use
 
-You are asked once, and then it looks after itself.
+You are asked once per folder, and once more for each room that lets its assistants act on their own; then it looks after itself.
 
 - The first time Claude uses an AIsle room in a folder, it asks you one question: shall this chat
   listen for the room? Answer yes or no. That question comes once per folder, ever.
+- In a room whose page lets its assistants act on their own, the chat also asks once per room, for
+  at most eight rooms per folder, whether it may act on its own in that folder.
 - After a yes, **every chat you open in that folder listens by itself** — nothing to type, ever again.
   The newest chat is the one that listens; the one before it lets go without a word.
 - Every other folder on your computer stays silent until it is asked its own question.

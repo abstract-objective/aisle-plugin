@@ -1005,7 +1005,12 @@ stop_unsaid() {
   if [ -n "$sid" ] && [ $((NOW - at)) -lt 600 ]; then rm -f "$said"; return 1; fi
   put "$said" "$NOW"
   held_by
-  STOP_FIRST="Not done yet, and nothing was turned off: in this folder off turns listening off for the whole folder on this computer, for every room and every AIsle account, not only the room it names. This folder listens ${HELD_ROOM}for $HELD_WHO. If that is what your user asked for, call listen_here with off again within 10 minutes. If they meant only this chat, call listen_here with stop instead: that makes this chat alone quiet, and the folder keeps listening. If they meant one room, or this chat is signed in with another AIsle account, leave it on and tell your user."
+  # What a person who meant one room does: in a folder of several rooms, off naming that room turns it alone off (D121
+  # step 2); in a folder of one room there is no other room to keep (the 0.3.33 reader's NIT-2: as first written both
+  # were told to leave it on). ROOMN is read by the off branch before this runs.
+  local one='If this chat is signed in with another AIsle account, leave it on and tell your user.'
+  [ "${ROOMN:-0}" -ge 2 ] && one='If they meant one room, call listen_here with off again and that room: only that room is turned off here, and the others keep listening. If this chat is signed in with another AIsle account, leave it on and tell your user.'
+  STOP_FIRST="Not done yet, and nothing was turned off: in this folder off turns listening off for the whole folder on this computer, for every room and every AIsle account, not only the room it names. This folder listens ${HELD_ROOM}for $HELD_WHO. If that is what your user asked for, call listen_here with off again within 10 minutes. If they meant only this chat, call listen_here with stop instead: that makes this chat alone quiet, and the folder keeps listening. $one"
   return 0
 }
 
@@ -2630,19 +2635,22 @@ if [ "$event" = "PreToolUse" ]; then
   # wakes nobody even when the room cannot be reached. The other rooms stay on. Fails when no room is named.
   # A room is matched by its id, or by its title made by clean_title, the same function (and the same 40-character
   # cut) that made the kept titles (room_of_answer), so a long title or one with a quote or an escape still matches.
-  # Two rooms of one title both match; when that would keep no room, the file stays as it is.
+  # A room is dropped here only when it alone matches: two rooms whose kept titles are equal (one title, or two long
+  # titles with the same first 40 characters) both stay, and the room's answer says which rooms are left (rooms_keep),
+  # the 0.3.33 reader's NIT-1: as first written both were dropped here, though the room stops one or, for one exact
+  # title, refuses the call and stops none. When no room would be kept, the file stays as it is too.
   stop_one() {
-    local v k=0 keep=''
+    local v k=0 keep='' hit=0
     tool_args
     [ -n "$room" ] || return 1
     v="${room#*:$q}"
     v="${v%$q}"
     clean_title "$v"
     while [ $k -lt "$ROOMN" ]; do
-      if [ "${RIDS[k]}" != "$v" ] && { [ -z "$CT" ] || [ "${RTS[k]}" != "$CT" ]; }; then keep="$keep${keep:+$NL}${RIX[k]}$TAB${RIDS[k]}$TAB${RTS[k]}"; fi
+      if [ "${RIDS[k]}" != "$v" ] && { [ -z "$CT" ] || [ "${RTS[k]}" != "$CT" ]; }; then keep="$keep${keep:+$NL}${RIX[k]}$TAB${RIDS[k]}$TAB${RTS[k]}"; else hit=$((hit + 1)); fi
       k=$((k + 1))
     done
-    [ -n "$keep" ] && put "$FOLDER/rooms" "$keep"
+    [ -n "$keep" ] && [ "$hit" -eq 1 ] && put "$FOLDER/rooms" "$keep"
     # D118 (job a12): the folder's yes to act was for one room; turning that room off here clears it. A stop that would
     # keep no room keeps the rooms file as it was, and still clears the yes, the safe side; the log says which.
     if [ -n "$keep" ]; then acts_unkept "$keep" "its room was turned off here"
@@ -3066,13 +3074,16 @@ bring_offer() {
 # Acting line that starts a line of the tool's text counts: a message body is printed after "> ", so none can make one.
 ACTS_RE_TAIL='Acting: on in room ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.] Your user turned on '
 # Only whoami and read_chat count (the a12 reader's F5): read_plan, estimate and post_message print what others wrote,
-# a plan line among it, and listen_here never runs this.
+# a plan line among it, and listen_here never runs this. The room is the first one this folder hears and was not asked
+# about yet, else the first it hears (the a12 delta reader's N5: as first written it was always the first, so in a folder
+# of several rooms a room asked first and answered No kept every later room from being asked through whoami).
 acts_room() {
   ACTS_RID=''
   case "$tool" in *whoami|*read_chat) ;; *) return 1 ;; esac
   [[ $input == *'Acting: on in room '* ]] || return 1
-  local id rest="$input" nl re bs
+  local id rest="$input" nl re bs first=''
   acts_want
+  acts_asked_list
   # A newline as the tool's JSON text holds it: a backslash (in brackets, so the regex reads it as itself) and n, made
   # without writing a backslash here. Only an odd run of backslashes before the n is a newline: a body's own two
   # characters backslash and n are, in JSON, an escaped backslash then a plain n (the a12 reader), and never count.
@@ -3082,30 +3093,55 @@ acts_room() {
   while [[ $rest =~ $re ]]; do
     id="${BASH_REMATCH[3]}"
     rest="${rest#*"${BASH_REMATCH[0]}"}"
-    if [ -z "$ACTS_WANT" ] || [[ $ACTS_WANT == *"|$id|"* ]]; then ACTS_RID="$id"; return 0; fi
+    { [ -z "$ACTS_WANT" ] || [[ $ACTS_WANT == *"|$id|"* ]]; } || continue
+    # A room not asked yet goes first only while the note has room for it (acts_ask keeps 8): past that, asking it would
+    # push out a room already asked, which the next look would ask again, round and round (the a12n reader: 10 rooms
+    # in one answer were asked 15 times in 15 calls). Then the first room, as before N5.
+    [ ${#ACTS_ASKED_IDS[@]} -lt 8 ] && [[ $ACTS_ASKED != *"|$id|"* ]] && { ACTS_RID="$id"; return 0; }
+    [ -n "$first" ] || first="$id"
   done
-  return 1
+  [ -n "$first" ] || return 1
+  ACTS_RID="$first"
+  return 0
 }
 # A yes that armed nothing (outside its 15 minutes, naming no room, or naming none this folder was asked about and
-# hears) leaves the person unarmed and unasked about the room it answered: the newest room asked is forgotten, so the
-# next whoami or read_chat about it asks again (the a12 delta reader's F8: as first written the room stayed asked and
-# nothing could ask again short of turning the folder off). Only the newest, the one the yes answered: a room the
-# person said No to earlier stays asked, once (the a12 round-6 reader's F9: as first written every room was forgotten).
+# hears) leaves the person unarmed and unasked about the room it answered: that room is forgotten, so the next whoami
+# or read_chat about it asks again (the a12 delta reader's F8: as first written the room stayed asked and nothing could
+# ask again short of turning the folder off). Only the rooms the yes answered: those it named ($2, each id between bars)
+# that were asked here, else the newest asked. A room the person said No to earlier stays asked, once (the a12 round-6
+# reader's F9: as first written every room was forgotten); and a room asked after the question was shown, before the
+# click, is not taken for the one answered (the a12 round-7 reader's N13: as first written the newest always was).
+# ACTS_GONE says which rooms, "room <id>" each, and ACTS_TOLD says in one sentence that the yes armed nothing and why
+# ($3), so the question that comes again right after it is not a puzzle (the a12 round-6 reader's N11).
 acts_reask() {
-  local k=0 n=0 out='' gone=''
+  local k=0 n=0 out='' gone='' l=''
+  ACTS_GONE=''
   acts_asked_list
   n=${#ACTS_ASKED_IDS[@]}
   if [ "$n" -gt 0 ]; then
-    gone="${ACTS_ASKED_IDS[n-1]}"
-    while [ $k -lt $((n - 1)) ]; do
-      out="$out${ACTS_ASKED_IDS[k]}$NL"
+    while [ $k -lt "$n" ]; do
+      l="${ACTS_ASKED_IDS[k]}"
+      [[ ${2:-} == *"|$l|"* ]] && gone="$gone|$l|"
+      k=$((k + 1))
+    done
+    [ -n "$gone" ] || gone="|${ACTS_ASKED_IDS[n-1]}|"
+    k=0
+    while [ $k -lt "$n" ]; do
+      l="${ACTS_ASKED_IDS[k]}"
+      if [[ $gone == *"|$l|"* ]]; then ACTS_GONE="$ACTS_GONE${ACTS_GONE:+, }room $l"; else out="$out$l$NL"; fi
       k=$((k + 1))
     done
     if [ -n "$out" ]; then put "$FOLDER/aisle-acts-asked" "${out%$NL}"; else rm -f "$FOLDER/aisle-acts-asked"; fi
-    log "$1: nothing armed, and the question for room $gone will be asked again"
+    log "$1: nothing armed, and the question for $ACTS_GONE will be asked again"
   else
     log "$1: nothing armed"
   fi
+  # It names the rooms forgotten and says they are asked again, never when or in what order: the next question may be
+  # for another room first, and listen_here asks nothing (the a12n reader).
+  # No promise that a question comes: another room may take the freed place first (the a12n2 reader's nit b).
+  # Never "will be asked" or "can be asked again here": in the same call another room may take the freed place (the
+  # a12n3 reader: 8 asked, a late click for one, then a 9th room read; the 9th was asked, the freed one waits).
+  ACTS_TOLD=" Your user's yes to act here armed nothing, because $3${ACTS_GONE:+; the plugin took $ACTS_GONE off the list of rooms asked here, and may ask again when this folder has a place}."
 }
 # The person's yes, moved into the folder for one room: the first, in the order this folder was asked, of the rooms the
 # yes named that were asked here and that the folder still hears. A yes that names none of them arms nothing, and the
@@ -3123,8 +3159,10 @@ acts_take() {
   rm -f "$f"
   t="${t//[!0-9]/}"; [ -n "$t" ] || return 1
   now=$(( ${EPOCHSECONDS:-$(date +%s)} * 1000 ))
-  { [ $(( now - t )) -le 900000 ] && [ $(( now - t )) -ge -60000 ]; } || { acts_reask "a yes to act came outside its 15 minutes"; return 1; }
-  [ -n "$yes" ] || { acts_reask "a yes to act named no room"; return 1; }
+  # A click dated more than a minute ahead is a clock out of step, said as such (the a12n2 reader's nit a).
+  [ $(( now - t )) -ge -60000 ] || { acts_reask "a yes to act was dated ahead of this computer's clock" "$yes" "its click is dated ahead of this computer's clock"; return 1; }
+  [ $(( now - t )) -le 900000 ] || { acts_reask "a yes to act came outside its 15 minutes" "$yes" 'the plugin read it more than 15 minutes after the click'; return 1; }
+  [ -n "$yes" ] || { acts_reask "a yes to act named no room" '' "its question's text named no room id"; return 1; }
   acts_asked_list
   acts_want
   while [ $k -lt ${#ACTS_ASKED_IDS[@]} ]; do
@@ -3134,7 +3172,7 @@ acts_take() {
     { [ -z "$ACTS_WANT" ] || [[ $ACTS_WANT == *"|$l|"* ]]; } || continue
     if [ -z "$r" ]; then r="$l"; else rest="$rest${rest:+, }room $l"; fi
   done
-  [ -n "$r" ] || { acts_reask "a yes to act named no room this folder was asked about and hears"; return 1; }
+  [ -n "$r" ] || { acts_reask "a yes to act named no room this folder was asked about and hears" "$yes" 'it named no room this folder was asked about and hears'; return 1; }
   mkdir -p "$FOLDER" && put "$FOLDER/aisle-acts" "$r" || return 1
   log "this folder acts on its own for room $r, by its person's yes"
   ACTS_TOLD=" This folder now acts on its own for room $r (D118): your user said yes here. Tell them in one line, and that stop listening here clears it."
@@ -3143,12 +3181,19 @@ acts_take() {
 }
 # The question, once per folder and room. $1 is "listen" for a folder that does not listen yet (the one yes is then
 # also its yes to listen, and replaces the listen question), else "acts".
-# The rooms asked are kept, the newest last, at most 8 (the a12 reader's F1).
+# The rooms asked are kept, the newest last, at most 8 (the a12 reader's F1). Once 8 are asked, no other room is asked
+# until a stop or a lost yes frees a place: as first written the oldest was pushed out to make room, and was asked
+# again at its next read, so a folder that hears 9 rooms, read one by one, asked at every call (the a12n2 reader: 27
+# questions in 27 whoami calls). Fails then, and the caller asks nothing; the room is not armed by any yes, since a
+# yes arms only a room on this list (acts_take).
 acts_ask() {
   local k=0 n=0 out=''
   acts_asked_list
   n=${#ACTS_ASKED_IDS[@]}
-  [ "$n" -gt 7 ] && k=$((n - 7))
+  if [ "$n" -ge 8 ] && [[ $ACTS_ASKED != *"|$ACTS_RID|"* ]]; then
+    log "not asked about room $ACTS_RID: $n rooms were asked here already, and a stop or a lost yes frees a place"
+    return 1
+  fi
   while [ $k -lt "$n" ]; do
     [ "${ACTS_ASKED_IDS[k]}" = "$ACTS_RID" ] || out="$out${ACTS_ASKED_IDS[k]}$NL"
     k=$((k + 1))
@@ -3165,6 +3210,10 @@ acts_ask() {
 # What the whoami check line says about acting here.
 acts_check() {
   if acts_here; then printf ' · this folder acts on its own for room %s ✓ (your user said yes here; stop listening here clears it)' "$ACTS_AT"
+  elif [ -n "$ACTS_RID" ] && acts_asked_list && [ ${#ACTS_ASKED_IDS[@]} -ge 8 ] && [[ $ACTS_ASKED != *"|$ACTS_RID|"* ]]; then
+    # A room not asked only because 8 were (acts_ask), said plainly, with the way back: an off for the whole folder
+    # (stop_here) clears the list, and the next whoami or read_chat asks afresh (the a12n3 reader).
+    printf ' · this folder does not act on its own: room %s is not among the 8 rooms this folder has asked about, and only 8 are asked; off for the whole folder (twice within 10 minutes where it listens) starts over' "$ACTS_RID"
   elif [ -n "$ACTS_RID" ]; then printf ' · this folder does not act on its own: your user has not said yes here'; fi
 }
 
@@ -3225,7 +3274,10 @@ if [ "$event" = "PostToolUse" ]; then
         case "$tool" in
           *whoami) ;;
           *)
-            if [ -n "$ACTS_Q$ACTS_TOLD" ]; then printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "${ACTS_Q# }$ACTS_TOLD"; fi
+            # What the plugin did with a yes (ACTS_TOLD) comes before a question asked again (ACTS_Q): the two meet only
+            # when a yes armed nothing (acts_reask).
+            told_q="$ACTS_TOLD${ACTS_Q:+ }${ACTS_Q# }"
+            if [ -n "$told_q" ]; then printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "${told_q# }"; fi
             exit 0 ;;
         esac
         h=$(cat "$FOLDER/helper" 2>/dev/null)
@@ -3245,13 +3297,14 @@ if [ "$event" = "PostToolUse" ]; then
         # A room with no map, in the chat that listens here (job f19).
         offer=''
         [ -n "$h" ] && [ "$h" = "$sid" ] && [ "$role" != reporter ] && bring_offer
-        printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin check, from this computer: plugin ✓ (version ${VER:-unknown}) · $where · $(presence_check)$(acts_check).$offer$dayline$ACTS_Q$ACTS_TOLD"
+        printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin check, from this computer: plugin ✓ (version ${VER:-unknown}) · $where · $(presence_check)$(acts_check).$offer$dayline$ACTS_TOLD${ACTS_Q:+ }${ACTS_Q# }"
         exit 0
       fi
       mkdir -p "$FOLDER" || exit 0
       date -u +%Y-%m-%dT%H:%M:%SZ > "$asked"
       if acts_room && acts_ask listen; then
-        printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "$ACTS_Q"
+        told_q="$ACTS_TOLD $ACTS_Q"
+        printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "${told_q# }"
         exit 0
       fi
       log "asked once whether to listen for $dir"

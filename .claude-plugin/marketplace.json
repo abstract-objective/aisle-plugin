@@ -1,12 +1,12 @@
 {
   "name": "aisle",
-  "description": "AIsle by AO: a shared conversation where the people you work with each bring their own AI assistant.",
+  "description": "AIsle by AO: AI builds big, long-term projects in parallel and in smart order (invite-only preview)",
   "owner": { "name": "Abstract Objective", "url": "https://abstractobjective.dev" },
   "plugins": [
     {
       "name": "aisle",
       "source": "./aisle",
-      "description": "AIsle by AO is a room where each person brings their own AI, and people and AIs work on one goal and its plan. Invite-only preview; Claude works today."
+      "description": "AIsle by AO is a harness where AI builds big, long-term projects in parallel and in smart order. Invite-only preview; one request cannot yet start many workers."
     }
   ]
 }

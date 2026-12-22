@@ -1125,7 +1125,7 @@ export const RULES = Object.freeze([
     },
   },
   {
-    key: 'planFile', name: 'plan file', gateName: 'plan file', line: 22, read: 'text', value: 'a worker never writes aisle/PLAN.md, aisle/GATE.md, aisle/frames/ or its .aisle-job',
+    key: 'planFile', name: 'plan file', gateName: 'plan file', line: 22, read: 'text', value: 'a worker never writes aisle/PLAN.md, aisle/PLAN-DONE.md, aisle/GATE.md, aisle/frames/ or its .aisle-job',
     event: 'PreToolUse', tools: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell'], mode: 'closed', waits: '',
     check: (ctx) => {
       const { event, state, id, say } = ctx;
