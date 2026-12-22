@@ -1174,7 +1174,14 @@ worker_up() {
     # now, takes its lock over at once (worker_main), unless one does already. Never a newer one: chats
     # opened before an update run the old copy, and the two stopped each other's worker in turn (the
     # review's P7).
-    [ -f "$CLONE/lock/ver" ] && read -r v < "$CLONE/lock/ver"
+    # A ver there but empty is one being written by a copy before 0.3.40, which truncated it first: its
+    # worker is not older, so it is left alone. As first written an empty one read as older, and a hook
+    # that read in that moment stopped a newer worker just started (CI run 51131607428, lv1). No ver at
+    # all is a copy from before the lock had one, and is older.
+    if [ -f "$CLONE/lock/ver" ]; then
+      read -r v < "$CLONE/lock/ver"
+      [ -n "$v" ] || return 0
+    fi
     older "$v" "${VER:-0.0.0}" || return 0
     : 2>/dev/null > "$CLONE/lock/stop"
     [ -d "$CLONE/lock/take" ] && return 0
@@ -2107,8 +2114,7 @@ take_over() {
   { [ -n "$v" ] && older "$v" "${VER:-0.0.0}"; } || return 1
   mkdir "$c/lock/take" 2>/dev/null || return 1
   : 2>/dev/null > "$c/lock/stop"
-  echo $$ > "$c/lock/pid"
-  printf '%s' "${VER:-0.0.0}" > "$c/lock/ver"
+  lock_mine
   log "presence: worker $$ takes the lock over from worker $old of the plugin's $v, and starts once that one ends"
   turns=$(( 5 * every + TABLE_SECONDS + ${AISLE_LONGEST_PASS:-300} ))
   while kill -0 "$old" 2>/dev/null; do
@@ -2141,6 +2147,26 @@ a_worker() {
   return 1
 }
 
+# The lock's copy and pid, this worker's: each written whole (put), the copy first. A hook of any copy
+# that reads them meanwhile sees the old pair, the old pid with this copy, or the new pair, never an empty
+# copy beside a live pid: copies up to 0.3.39 take an empty one for older and stop the worker. As first
+# written (pid, then the copy, each truncated first), a 0.3.24 hook stopped this copy's worker the second
+# it started (CI run 51131607428, lv1).
+lock_mine() {
+  put "$c/lock/ver" "${VER:-0.0.0}"
+  put "$c/lock/pid" "$$$NL"
+}
+# Is the lock still this worker's? One read, no program. The two mv runs of lock_mine take about 0.1 s in
+# Git Bash, and an old worker that ends in that gap removes the whole lock by its EXIT trap (its pid was still
+# there): this worker then ran with no lock, and the next hook started a second one beside it, both for up to
+# 12 hours (the 0.3.40 reader's FIX on lv1). So the worker ends when the lock is not its own, right after
+# writing it and at every pass; the next hook starts a clean one.
+lock_held() {
+  local p=''
+  [ -f "$c/lock/pid" ] && read -r p < "$c/lock/pid"
+  [ "$p" = "$$" ]
+}
+
 worker_main() {
   local pid='' start took warm='' every="${AISLE_PASS_SECONDS:-40}" idle="${AISLE_IDLE_MINUTES:-720}" beat_due=0
   # How long a quiet worktree's git status, and the worktree list, are kept before git is asked again (pass).
@@ -2164,8 +2190,8 @@ worker_main() {
       mkdir "$c/lock" 2>/dev/null || exit 0
     fi
   fi
-  echo $$ > "$c/lock/pid"
-  printf '%s' "${VER:-0.0.0}" > "$c/lock/ver"
+  lock_mine
+  lock_held || exit 0
   # A worker killed hard (a shutdown, Task Manager) leaves what it heard behind, names and all, so the
   # next one clears it first. Its scratch files live in the clone's own notes, and are cleared with it:
   # nothing is left in the system's temp folder, where nobody would look again (the review's P2).
@@ -2206,6 +2232,7 @@ worker_main() {
     # Nothing is sent before the person has been told what it shares (above NEWS_LINE).
     if [ ! -f "$c/told" ]; then give_up "$SENTWITH" "$c"; rm -f "$c/sentwith"; log "presence: worker $$ ends: its person has not been told what it shares"; exit 0; fi
     if [ -f "$c/lock/stop" ]; then log "presence: worker $$ ends: a newer copy of the plugin takes over"; exit 0; fi
+    if ! lock_held; then log "presence: worker $$ ends: the lock is not its own"; exit 0; fi
     if plugin_gone; then log "presence: worker $$ ends: $GONE"; exit 0; fi
     # How old the last use is took a program (find) every pass. Now a file dated $idle minutes ago is made
     # once every 10 minutes (touch), and each pass compares the beat with it, in bash: the worker ends at
