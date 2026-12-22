@@ -315,6 +315,17 @@ export function gateLogCounts(text) {
 const round1 = (n) => Math.round(n * 10) / 10;
 const iso = (ms) => new Date(ms).toISOString();
 const hhmmZ = (ms) => iso(ms).slice(11, 16) + 'Z';
+/**
+ * A run's Running: line, at its start and every 10 minutes (D113 (2)). Job cl6e: the AIsle server knows a post that is
+ * only such lines (engine/aisle/watch.mjs onlyRunning, held to this form by test/cl6e-running-wakes.test.mjs), and it
+ * wakes none of the person's other computers nor counts toward their 48 wakes; it stays in the room, for aroundYou.
+ */
+export const runningLine = (job, machine, ms) => `Running: ${job} ${machine} ${hhmmZ(ms)}`;
+
+/** Around you: the other jobs the room shows running in the last 20 minutes (their Running: lines), as job@machine. */
+export function aroundYou(lines, now, job) {
+  return [...new Set((lines || []).filter((c) => c.word === 'Running' && c.machine && now - c.at < 20 * MIN && c.job !== job).map((c) => `${c.job}@${c.machine}`))];
+}
 const localHHMM = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 /** The runs JSON (part2 §5a) of a run: numbers, ids and times only; the arm only in the local copy (T3). */
@@ -891,7 +902,7 @@ export function createForeman(opts) {
       if (s.code !== 0) return envFail(r, 'setup', now);
     }
     // Around you: the jobs the room shows running in the last 20 minutes (their Running: lines).
-    const running = [...new Set((r.lines || []).filter((c) => c.word === 'Running' && c.machine && now - c.at < 20 * MIN && c.job !== r.job).map((c) => `${c.job}@${c.machine}`))];
+    const running = aroundYou(r.lines, now, r.job);
     const take = jobTool(r, ['take', r.job, '--machine', me, '--chain', r.chain, ...(projectName ? ['--project', projectName] : []), ...(roomName ? ['--room', roomName] : []), ...(running.length ? ['--running', running.join(',')] : [])]);
     if (take.code !== 0) return envFail(r, 'take', now);
     const jobText = readFileSync(join(dir, JOB_FILE), 'utf8');
@@ -932,7 +943,7 @@ export function createForeman(opts) {
     }));
     mine.push({ job: r.job, machine: me, at: iso(now), back: null });
     saveState();
-    await post(`Running: ${r.job} ${me} ${hhmmZ(now)}`);
+    await post(runningLine(r.job, me, now));
     r.lastRunningAt = now;
   }
 
@@ -987,7 +998,7 @@ export function createForeman(opts) {
     if (now - r.lastRunningAt >= runningMinutes * MIN) {
       // An adopted worker's pid is checked again before each Running: it may have ended and the pid gone to another.
       if (r.adopted && !(await stillOurs(r))) { r.exited = true; return; }
-      await post(`Running: ${r.job} ${me} ${hhmmZ(now)}`);
+      await post(runningLine(r.job, me, now));
       r.lastRunningAt = now;
       // Saving is driven from outside (revise.md T6): the worktree is committed every 10 minutes.
       // The foreman's own commit is not the worker's sign of life: the mark moves past it.

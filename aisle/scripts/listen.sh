@@ -2214,7 +2214,12 @@ worker_main() {
   # The body runs only when the test says yes, never when it fails: on Linux bash 5.2 and 5.3 the first
   # command of the trap, run in a child killed that early, exits 127 ("[" not found), and as first written
   # (`[ "$BASHPID" != "$$" ] || { ... }`) that took the lock away 20 times in 20 (the CI run of 2026-12-18).
-  trap '[ "${BASHPID:-$$}" = "$$" ] && { rm -rf "$TMP"; forget_heard; [ "$(cat "$c/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$c/lock"; }' EXIT
+  # And only while the lock is this worker's (lock_held): the scratch folder, the room's answer, its etag and
+  # the warnings are the clone's, used by whichever worker holds the lock. As first written only the lock was
+  # kept for its owner, and a worker that ended because another held it (its lock check, a newer copy's stop,
+  # any exit of a pass a take-over overlapped) took the live worker's files away (the 0.3.40 reader on lv1, lv2).
+  # One no worker holds at the end is cleared by the next worker's start and by the hooks' forget_stale.
+  trap '[ "${BASHPID:-$$}" = "$$" ] && lock_held && { rm -rf "$TMP"; forget_heard; rm -rf "$c/lock"; }' EXIT
   log "presence: worker $$ started for $(cat "$c/common")"
   # Which copy of the plugin this worker is, in the record: a newer one may start on the same day.
   record "clone-$CID" version "${VER:-0.0.0}"
