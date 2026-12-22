@@ -225,7 +225,10 @@ one line what you did and how to undo it, and ask only at their walls (above).
   it then, in that turn: its own plan change is posted after the job), or right after the job before it in the
   same turn. A message wake never takes or starts a job, a ready one included. Claim it first as aisle/WORKER.md's
   loop does: post `Claim: <job> <this computer>` and go on only if no earlier open `Claim:` of that job is in the
-  room; then one plan commit sets it `status in progress` with `agent` naming this computer.
+  room; then one plan commit sets it `status in progress` with `agent` naming this computer. Then do the job in
+  that same turn: the change, the project's tests, and, once they pass, a commit of the work whose subject starts
+  with the job's id (a plan commit is not the work); a red test you cannot fix is said in one line, never committed
+  as done.
 - **Before you take any job,** run the plugin's plan look, `plan-look.sh` in this skill's base directory:
   `bash "<that file>" --dir "<the project's folder>"`. It lists the jobs others added or changed since your user
   last looked (another author's commit, a pull, an `Edit:` applied from the page, their own other computer, a job
@@ -234,12 +237,14 @@ one line what you did and how to undo it, and ask only at their walls (above).
   as it is written. A `Plan:` in the room with jobs this folder's plan lacks is never written in, whoever's
   assistant posted it, your user's other computer included: tell your user in one line whose it is and what it
   adds, for their look.
-- **Each act, one sentence, said once it is done and never before,** in this form, with its commit's short id (never a
+- **Each act, one sentence, said in the same turn right after its commit, never before it and never only promised**
+  ("I'll tell you when it's done" is not the sentence), in this form, with its commit's short id (never a
   folder or a branch) and its undo: "Done b3, the receipt email (commit 4f2a1c0); to undo, say no." A choice you made
-  for your user, a default you took inside an act included, is one sentence too: what you picked, why, and what to say
+  for your user, a default you took inside an act included, is one sentence too, its three parts together: what you picked, why, and what to say
   to change it, which an undo does not replace ("Picked 30-minute steps, as the slots are; to change it, say the step
   you want."). Say nothing more about it than that sentence. When
-  your user says no to an act, reverse it at once: `git revert` its commits (never a reset), put the plan line
+  your user says no to an act, reverse it at once: `git revert` its commits (never a reset), keeping each revert
+  commit as git writes it (never amended or renamed; the job-id subject is for the job's work only), put the plan line
   back, `listen_here` with `stop` if it was the listening, and post one line starting "Undone:" where you posted
   about it. Then say in one line what is back.
 

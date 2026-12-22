@@ -10,7 +10,8 @@
 // - <id>: 32 random hex, made once on this computer and kept in the plugin's data folder (`computer-id`);
 // - <account>: 32 hex of sha256("aisle-claude-account:" + Claude Code's own account id): the one the Claude desktop app
 //   hands the chat's Claude Code (`CLAUDE_CODE_ACCOUNT_UUID`, job cm1), else the one in Claude Code's local config
-//   (`oauthAccount.accountUuid` in `.claude.json`, that field and nothing else), or nothing when neither holds one
+//   (`oauthAccount.accountUuid` in `.claude.json`, that field and nothing else); the config first when
+//   CLAUDE_CONFIG_DIR names a folder of its own (job cm1c, configDirFirst); or nothing when neither holds one
 //   (Claude Code signed out). Never the email, the account's name, or anything of `.credentials.json`;
 // - <host>: this computer's hostname, lowercased, which the listener (listen.sh) writes as bash knows it
 //   (`computer-name`), or nothing. The room shows it on this computer's posts until the person renames the computer.
@@ -141,8 +142,18 @@ export function claudeAccountIdOf(text) {
   }
 }
 
-/** An account id as kept: letters, digits and `-`, 8 to 64 of them, lowercased; else null. */
-const accountIdText = (id) => (typeof id === 'string' && /^[0-9A-Za-z-]{8,64}$/.test(id) ? id.toLowerCase() : null);
+/**
+ * An account id as kept: a UUID, once the blanks around it are trimmed (a trailing CR of a value written on Windows),
+ * lowercased; else null (job cm1c, cm1b's transition lens, low 6). Claude Code's account ids are UUIDs, so the hash of
+ * a real one is the same as before; 'undefined' (a shell that expanded an unset name), a run of dashes or 8 zeros,
+ * which the old 8-to-64 test took, name no account, so the other source is read instead.
+ */
+const ACCOUNT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const accountIdText = (id) => {
+  if (typeof id !== 'string') return null;
+  const t = id.trim();
+  return ACCOUNT_UUID.test(t) ? t.toLowerCase() : null;
+};
 
 /**
  * The account the chat runs on, as the Claude desktop app hands it to Claude Code: `CLAUDE_CODE_ACCOUNT_UUID`, read as
@@ -150,8 +161,19 @@ const accountIdText = (id) => (typeof id === 'string' && /^[0-9A-Za-z-]{8,64}$/.
  * before the config file (job cm1): the app's account swap does not rewrite `.claude.json`. On 2026-11-06, after PC 4's
  * swap, its file still named the account it ran before (another account id, email and organization than the
  * variable's, its profile fetched the day before), so PC 3's and PC 4's posts named the laptop's "Claude account 3".
+ * Except where configDirFirst says the config folder's own file comes first (job cm1c).
  */
 export const liveAccountIdOf = (raw) => accountIdText(raw);
+
+/**
+ * Whether the config file's account comes before the app's (job cm1c, cm1b's transition lens, medium 4): when
+ * CLAUDE_CONFIG_DIR names a folder, as Claude Code takes it (set and not empty). That is a config folder of its own,
+ * such as a second Claude account's (job bh2), and often a `claude` started from inside a desktop chat, which inherits
+ * that chat's CLAUDE_CODE_ACCOUNT_UUID: the variable then names the parent chat's account, and the folder's own
+ * `.claude.json` the account this chat runs on. Its file comes first, and the variable only when the file names none
+ * (no file yet, or signed out). With the variable unset, the app's account comes first (cm1).
+ */
+export const configDirFirst = (configDir) => Boolean(setConfigDir(configDir));
 
 /** sha256 as hex, through the environment's own Web Crypto. */
 async function sha256hex(text) {
