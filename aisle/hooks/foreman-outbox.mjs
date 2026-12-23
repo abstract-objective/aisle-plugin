@@ -101,9 +101,53 @@ export function foremanLinks(folder) {
     if (!MACHINE.test(n)) continue;
     const j = readJson(join(base, n, LINK_FILE));
     if (!j || typeof j.outbox !== 'string' || typeof j.room !== 'string' || !isAbsolute(j.outbox) || !isAbsolute(j.room)) continue;
-    out.push({ machine: n, pid: int(j.pid), outbox: j.outbox, room: j.room });
+    out.push({ machine: n, pid: int(j.pid), outbox: j.outbox, room: j.room, repo: typeof j.repo === 'string' && isAbsolute(j.repo) ? j.repo : dirname(common) });
   }
   return out;
+}
+
+/**
+ * A folder's path written one way: C: or /c/, either slash, any case, no slash at its end. The whole path, never the short
+ * spelling listen.sh keys its notes by: that one leaves out every letter outside a-z, so two folders with names in Greek or
+ * Japanese letters would be one here too (mission bugs, 2026-12-23, hunt "shell" 1).
+ */
+const spelled = (p) => String(p ?? '').replace(/[\\/]+/g, '/').replace(/^\/([A-Za-z])(?=\/|$)/, '$1:').replace(/(.)\/$/, '$1').toLowerCase();
+/**
+ * The plugin's notes of the folder `want` (spelled) → their paths. The watcher asks at every look, every 2 seconds, and a
+ * computer may have hundreds of folders noted: what was found is kept for half a minute, while no folder came or went. One
+ * that just came may still wait for its `path`, so nothing is kept in its first 10 seconds.
+ */
+const FOLDERS_KEPT_MS = 30_000;
+const foldersKept = new Map();
+function foldersOf(data, want) {
+  const all = join(data, 'folders');
+  let changed, names;
+  try { changed = statSync(all).mtimeMs; } catch { return []; }
+  const key = `${all}\n${want}`, had = foldersKept.get(key), now = Date.now();
+  if (had && had.changed === changed && now - had.at < FOLDERS_KEPT_MS) return had.dirs;
+  try { names = readdirSync(all); } catch { return []; }
+  const dirs = names.filter((n) => /^[0-9a-f]{16}$/.test(n)).map((n) => join(all, n)).filter((dir) => spelled(firstLine(join(dir, 'path'))) === want);
+  if (now - changed > 10_000) foldersKept.set(key, { changed, at: now, dirs }); else foldersKept.delete(key);
+  return dirs;
+}
+
+/**
+ * Whether this chat listens to the foreman's own room: the one its folder (the link's repo) listens to, by that folder's
+ * notes. A chat of a worktree of the same clone may listen to another room: it was told to post the foreman's Claim: there,
+ * and what it read went into the one file the foreman decides by, so another room's #2 took the place of the other computer's
+ * Claim: #2 and both did the job (mission bugs, 2026-12-23). When the foreman's folder listens to none, any chat of the
+ * clone serves it, as before. While no chat of its room is open its lines wait, and the foreman says that its claim is not
+ * seen in the room.
+ */
+export function ofItsRoom(data, link, listener) {
+  const want = spelled(link.repo);
+  if (!want || !listener.roomId) return true;
+  for (const dir of foldersOf(data, want)) {
+    if (existsSync(join(dir, 'stopped'))) continue;
+    const id = firstLine(join(dir, 'room')).split('\t')[0];
+    if (/^[0-9a-f-]{36}$/.test(id)) return id.toLowerCase() === listener.roomId.toLowerCase();
+  }
+  return true;
 }
 
 /** The folder this session listens for (listen.sh's notes: helper is the listening session) → { id, roomId, roomTitle, beat } or null. */
@@ -214,8 +258,26 @@ function markPostedNow(file, body, seq, now) {
     marks.set(e.n, seq);
     out.push(JSON.stringify({ n: e.n, seq, at: new Date(now).toISOString() }));
   }
-  if (out.length) appendFileSync(`${file}.posted`, `${out.join('\n')}\n`);
+  if (out.length) appendMarks(`${file}.posted`, out);
   return out.length;
+}
+
+/**
+ * Marks added on lines of their own, also after one that a stop or a full disk tore: on one line with it neither was read, and
+ * the line was posted a second time (mission bugs, 2026-12-23). Tried again for a second while another program holds the file.
+ */
+function appendMarks(file, marks) {
+  for (let i = 0; ; i++) {
+    try {
+      let torn = false;
+      try { const b = readFileSync(file); torn = b.length > 0 && b.at(-1) !== 10; } catch (e) { if (e?.code !== 'ENOENT') throw e; }
+      appendFileSync(file, `${torn ? '\n' : ''}${marks.join('\n')}\n`);
+      return;
+    } catch (e) {
+      if (!['EBUSY', 'EPERM', 'EACCES'].includes(e?.code) || i >= 20) throw e;
+      pause(50);
+    }
+  }
 }
 
 // ---- 3. The room file ---------------------------------------------------------------------------------------------------
@@ -419,7 +481,7 @@ export function afterTool(input, { env = process.env, now = Date.now() } = {}) {
   const data = dataFolder(env);
   const listener = listenerOf(data, sid);
   if (!listener || !aisleServer(data, sid, t[1]) || !sameRoom(listener, input?.tool_input?.room)) return { context: '' };
-  const links = foremanLinks(env.CLAUDE_PROJECT_DIR || input?.cwd || '');
+  const links = foremanLinks(env.CLAUDE_PROJECT_DIR || input?.cwd || '').filter((l) => ofItsRoom(data, l, listener));
   if (!links.length) return { context: '' };
   const text = answerText(input?.tool_response);
   const facts = answerFacts(text);
@@ -512,6 +574,7 @@ export async function watchOutbox(input, { env = process.env, now = () => Date.n
         listener = l;
       }
       for (const link of foremanLinks(folder)) {
+        if (!ofItsRoom(data, link, listener)) continue;
         const line = wakeFor(link, listener, now());
         if (line) return { code: 2, line };
       }

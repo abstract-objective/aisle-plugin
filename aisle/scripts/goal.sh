@@ -8,7 +8,8 @@
 #   PreToolUse, an edit (Edit, Write, MultiEdit, NotebookEdit)
 #       the goal again before the edit, at most once every 30 minutes per chat (its session_id)
 #
-# <folder> is the git top level of the hook's cwd, else the cwd. A folder with no aisle/ gets nothing. This runs
+# <folder> is the git top level of the hook's cwd, else the cwd. A folder with no aisle/ gets nothing, nor does one whose
+# aisle/ is no project's (none of GOAL.md, PLAN.md and ROOM in it: ~/AIsle, which holds rooms' folders). This runs
 # before every edit in every project on the computer, so until it finds an aisle/ folder at or above the cwd it
 # uses bash's own commands only (in Git Bash every program started costs 50 to 200 ms: listen.sh's header).
 #
@@ -541,6 +542,9 @@ main() {
   [ -z "$GUNREAD" ] || return 0
   if [ "$ev" = SessionStart ]; then
     if [ -z "$GOAL" ]; then
+      # Only a project's own aisle/ is told: the skill keeps a chat with no folder in ~/AIsle/<room>, and where a disk takes
+      # "AIsle" for "aisle" every chat started in the home folder was told to write a goal there (mission bugs, 2026-12-23).
+      [ -e "$dir/aisle/GOAL.md" ] || [ -e "$dir/aisle/PLAN.md" ] || [ -e "$dir/aisle/ROOM" ] || return 0
       text="AIsle: this project has no goal written yet (aisle/GOAL.md line 1). Write it there from what your user has already said, or ask once in one line, and keep working meanwhile."
     else
       text="AIsle: this project's goal (aisle/GOAL.md line 1): $QGOAL. Every step serves it."

@@ -70,7 +70,7 @@
 //
 // Exit 0 when stopped, 1 on an error or a refusal (one line on stderr), 2 on a wrong command.
 import { spawn, execFile, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync, renameSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync, renameSync, readdirSync, statSync, unlinkSync, openSync, closeSync, fsyncSync } from 'node:fs';
 import { join, resolve, dirname, relative, isAbsolute, delimiter, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -423,6 +423,31 @@ export function wholeSince(messages) {
 }
 
 /**
+ * A file's step `run`, tried again for up to a second while another program holds the file (a virus scanner, a backup: EBUSY,
+ * EPERM or EACCES on Windows), then as it fails.
+ */
+export function whileHeld(run) {
+  for (let i = 0; ; i++) {
+    try { return run(); } catch (e) {
+      if (!['EBUSY', 'EPERM', 'EACCES'].includes(e?.code) || i >= 20) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
+/**
+ * One line added to a file of lines, on a line of its own also when a stop or a full disk tore the one before it: the two
+ * stood on one line, and neither was ever read (a Done: that never reached the room, mission bugs, 2026-12-23).
+ */
+export function appendLine(file, line) {
+  whileHeld(() => {
+    let torn = false;
+    try { const b = readFileSync(file); torn = b.length > 0 && b.at(-1) !== 10; } catch (e) { if (e?.code !== 'ENOENT') throw e; }
+    appendFileSync(file, `${torn ? '\n' : ''}${line}\n`);
+  });
+}
+
+/**
  * The real room: read the file the listening chat saves (none yet: an empty room with no stretch held, so the Slots:
  * line still goes out and the chat is woken to read); post by appending to the outbox and printing "post: <line>".
  * has(text): whether a line is in the outbox already (a Done: is posted once across a restart).
@@ -441,12 +466,12 @@ export function fileRoom({ roomFile, outbox, roomMessages, clock = { now: () => 
     },
     post(text) {
       mkdirSync(dirname(outbox), { recursive: true });
-      appendFileSync(outbox, `${JSON.stringify({ at: iso(clock.now()), text })}\n`);
+      appendLine(outbox, JSON.stringify({ at: iso(clock.now()), text }));
       print(`post: ${text}`);
     },
     has(text) {
       let all = '';
-      try { all = readFileSync(outbox, 'utf8'); } catch { return false; }
+      try { all = whileHeld(() => readFileSync(outbox, 'utf8')); } catch (e) { if (e?.code === 'ENOENT') return false; throw e; }
       return all.split('\n').some((l) => { try { return JSON.parse(l).text === text; } catch { return false; } });
     },
   };
@@ -581,6 +606,7 @@ export function createForeman(opts) {
   const state = resolve(opts.state || stateDirOf(repo, me));
   let base = opts.base || null;
   const runs = [];
+  let waiting = null; // the runs of an earlier foreman that recover() has not come to yet, as runs.json had them; null: not read
   const mine = [];
   let busy = false, stopping = false, lastTick = null, planAt = -Infinity, cache = null, slotsSaid = false, recovered = false;
   const said = new Set();
@@ -590,6 +616,14 @@ export function createForeman(opts) {
   const git = (args, cwd = repo, o = {}) => sh('git', args, { cwd, env: o.env || env, timeout: o.timeout || 120_000 });
   const note = (t) => { if (!said.has(t)) { said.add(t); log(t); } };
   const post = async (text) => { await room.post(text); };
+  /**
+   * One run's step. What fails in it (a file another program holds, a disk full for a moment) is said, and tried again at the
+   * next look, while the other runs go on. One such failure ended the whole foreman, and its workers ran on with no limits,
+   * no save from outside and no push until a person started it again (mission bugs, 2026-12-23).
+   */
+  const step = async (r, what) => { try { await what(); } catch (e) { note(`${r.job}: ${String(e?.message || e).slice(0, 160)}; tried again at the next look`); } };
+  /** A run's last line, posted once: `unsaid` until the outbox has it, so the next look posts one that could not be written. */
+  const say = async (r) => { r.unsaid = true; await post(r.doneLine); r.unsaid = false; };
   const active = (r) => ['pending', 'starting', 'running', 'killing'].includes(r.state);
   const live = (...s) => runs.filter((r) => s.includes(r.state));
   /** How long a Claim: stays open with no end (job.mjs's CLAIM_HOURS, the rule openClaim and takeable read). */
@@ -632,6 +666,9 @@ export function createForeman(opts) {
     lastTick = now;
     const counted = d > SLEEP_GAP_MINUTES * MIN ? tickSeconds * 1000 : d;
     for (const r of live('running')) r.ran += counted;
+    // A sleep is no time without work either, while the claim is still this machine's (a longer one ends the run, by design:
+    // another may have taken the job). A laptop closed for 45 minutes killed its running jobs as it woke ("min no save").
+    if (d > SLEEP_GAP_MINUTES * MIN && d < claimHours() * 60 * MIN) for (const r of live('running')) r.changedAt += d - counted;
     if (runs.some(active)) batch.ran += counted;
     else { batch.key = null; batch.ran = 0; }
   }
@@ -720,18 +757,25 @@ export function createForeman(opts) {
     return `${parts.join('\n\n')}\n`;
   }
 
-  /** runs.json: every run not void or yielded, with what a foreman started again needs to adopt it (job cl6b). */
+  /**
+   * runs.json: every run not void or yielded, with what a foreman started again needs to adopt it (job cl6b), those recover()
+   * has still to come to included: ending one takes minutes (its push), and a foreman stopped again in them forgot all the
+   * others, their work never committed or pushed and no Done: ever posted (mission bugs, 2026-12-23). On disk before it takes
+   * the old one's name (a power loss left zeros under it).
+   */
   function saveState() {
+    if (waiting === null) return;   // what an earlier foreman left is not read yet: never written over
     try {
       mkdirSync(state, { recursive: true });
       const list = runs.filter((r) => r.state !== 'void' && r.state !== 'yielded').slice(-200).map((r) => {
         const o = {};
         for (const k of KEPT) if (r[k] !== undefined) o[k] = r[k];
         return { ...o, turnIds: [...r.turnIds], messages: [...r.messages], agentUses: [...r.agentUses] };
-      });
+      }).concat(waiting);
       const tmp = join(state, `runs.json.${process.pid}.tmp`);
-      writeFileSync(tmp, `${JSON.stringify({ v: 2, machine: me, pid: process.pid, runs: list, mine: mine.slice(-200) }, null, 1)}\n`);
-      renameSync(tmp, join(state, 'runs.json'));
+      const fd = openSync(tmp, 'w');
+      try { writeFileSync(fd, `${JSON.stringify({ v: 2, machine: me, pid: process.pid, runs: list, mine: mine.slice(-200) }, null, 1)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+      whileHeld(() => renameSync(tmp, join(state, 'runs.json')));
     } catch { /* the record is for a person; the run goes on */ }
   }
 
@@ -758,21 +802,39 @@ export function createForeman(opts) {
    * A foreman started again (job cl6b): adopt what runs.json holds. Nothing is started again: a pending claim waits on; a
    * live worker that is the one recorded is watched; one gone, or a pid now another process's, is ended "lost" (what is on
    * disk committed, pushed, Done: posted) and that pid is never touched; ending and pushing finish; a recorded Done: line
-   * not in the outbox is posted.
+   * not in the outbox is posted. No runs.json is no run. One that cannot be read is not: held by another program, it is
+   * tried again and then at the next look; damaged, it is put aside and said. It was taken for none and written over.
+   * A look that stops on the way (the outbox cannot be read) goes on at the next with the runs still waiting.
    */
   async function recover(now) {
-    recovered = true;
-    let saved = null;
-    try { saved = JSON.parse(readFileSync(join(state, 'runs.json'), 'utf8')); } catch { return; }
-    if (!saved || String(saved.machine) !== me || !Array.isArray(saved.runs)) return;
-    for (const m of Array.isArray(saved.mine) ? saved.mine : []) {
-      if (m && JOB_ID.test(String(m.job)) && !mine.some((x) => x.job === m.job && x.at === m.at)) mine.push({ job: String(m.job), machine: me, at: String(m.at), back: m.back ? String(m.back) : null });
+    if (waiting === null) {
+      const file = join(state, 'runs.json');
+      let text = null, saved = null;
+      try { text = whileHeld(() => readFileSync(file, 'utf8')); } catch (e) { if (e?.code !== 'ENOENT') throw new Error(`runs.json, the runs an earlier foreman left, cannot be read (${e?.code || e?.message}): nothing starts until it can be`); }
+      if (text !== null) {
+        try { saved = JSON.parse(text); } catch {
+          const aside = `${file}.unreadable-${now}`;
+          whileHeld(() => renameSync(file, aside));
+          log(`runs.json is damaged (a stop while it was written?): kept as ${basename(aside)}. The runs an earlier foreman left are not known: look in ${worktrees} for work not pushed`);
+        }
+      }
+      if (!saved || String(saved.machine) !== me || !Array.isArray(saved.runs)) { waiting = []; recovered = true; return; }
+      waiting = saved.runs;
+      for (const m of Array.isArray(saved.mine) ? saved.mine : []) {
+        if (m && JOB_ID.test(String(m.job)) && !mine.some((x) => x.job === m.job && x.at === m.at)) mine.push({ job: String(m.job), machine: me, at: String(m.at), back: m.back ? String(m.back) : null });
+      }
     }
-    for (const s of saved.runs) {
-      if (!s || !JOB_ID.test(String(s.job)) || runs.some((x) => x.job === s.job && x.state !== 'done')) continue;
+    while (waiting.length) {
+      const s = waiting[0];
+      if (!s || !JOB_ID.test(String(s.job)) || runs.some((x) => x.job === s.job && x.state !== 'done')) { waiting = waiting.slice(1); continue; }
       const r = restored(s);
+      const posted = r.state === 'done' && (!r.doneLine || typeof room.has !== 'function' || await room.has(r.doneLine));
+      waiting = waiting.slice(1);
       if (r.state === 'done') {
-        if (r.doneLine && typeof room.has === 'function' && !(await room.has(r.doneLine))) { log(`a restart: ${r.job}'s last line was not posted; posting it`); await post(r.doneLine); }
+        if (posted) continue;
+        log(`a restart: ${r.job}'s last line was not posted; posting it`);
+        await step(r, () => say(r));
+        if (r.unsaid) runs.push(r);   // kept only while its line is not out
         continue;
       }
       runs.push(r);
@@ -782,7 +844,7 @@ export function createForeman(opts) {
       }
       if (r.state === 'pending') { log(`a restart: the claim of ${r.job} waits on`); continue; }
       if (r.state === 'pushing') { r.nextPushAt = now; continue; }
-      if (r.state === 'ending') { log(`a restart: ending ${r.job} again`); await end(r, now); continue; }
+      if (r.state === 'ending') { log(`a restart: ending ${r.job} again`); await step(r, () => end(r, now)); continue; }
       if (!['starting', 'running', 'killing'].includes(r.state)) continue;
       if (Number.isInteger(r.pid) && r.proc && await stillOurs(r)) {
         // The same worker, still at work: watched again. Its output went to the foreman before; the worktree is the sign of life.
@@ -793,15 +855,16 @@ export function createForeman(opts) {
         log(`a restart: adopted ${r.job}'s worker, pid ${r.pid}`);
         continue;
       }
-      if (!Number.isInteger(r.pid)) { log(`a restart: ${r.job} had no worker yet; given back`); await envFail(r, 'start', now); continue; }
+      if (!Number.isInteger(r.pid)) { log(`a restart: ${r.job} had no worker yet; given back`); await step(r, () => envFail(r, 'start', now)); continue; }
       // Gone while no foreman watched, or the pid is another process's now: never touched; the run ends here.
       log(`a restart: ${r.job}'s worker, pid ${r.pid}, is gone or is not the one recorded; ending the run`);
       r.state = 'running';
       if (!r.ended) r.ended = 'lost';
       r.endedAt = now;
       r.exited = true;
-      await end(r, now);
+      await step(r, () => end(r, now));
     }
+    recovered = true;
     saveState();
   }
 
@@ -822,7 +885,14 @@ export function createForeman(opts) {
       if (holder && holder.machine === me) {
         r.claimSeq = holder.seq ?? null;
         r.claimAt = Number.isFinite(holder.at) ? holder.at : null;
-        await start(r, now);
+        await step(r, async () => {
+          try { await start(r, now); } catch (e) {
+            // With its worker at work only the first Running: line is missing; with none the job goes back.
+            if (r.state !== 'starting') throw e;
+            log(`${r.job} could not be started (${String(e?.message || e).slice(0, 160)}); given back`);
+            await envFail(r, 'start', now);
+          }
+        });
       } else {
         r.state = 'yielded';
         log(`yielded ${r.job} to ${holder ? holder.machine : 'nobody (its claim was closed)'}`);
@@ -839,6 +909,12 @@ export function createForeman(opts) {
     const st = tools.jobStates(p.plan, { now: new Date(now) });
     const t = tools.job.takeable(p.plan, st, { claims: lines, mine, machine: me, now, maxHours: self ? hours : null });
     const ours = new Set(runs.filter((r) => active(r) || r.state === 'ending' || r.state === 'pushing').map((r) => r.job));
+    // A job this foreman gave way on is the other machine's until its Stalled:, or for the hours a claim stays open, by this
+    // clock alone. The room's times are the server's: with this clock 2 hours ahead every claim read as run out, its own of a
+    // minute ago too, so it claimed the job, gave way and claimed it again, a post every other minute.
+    for (const r of runs) {
+      if (r.state === 'yielded' && now - r.postedAt < claimHours() * 60 * MIN && !lines.some((c) => c.word === 'Stalled' && c.job === r.job && (c.seq ?? 0) > (r.seqBefore ?? 0))) ours.add(r.job);
+    }
     const cands = [];
     const send = sendOf(messages, owner);
     if (send) {
@@ -995,7 +1071,9 @@ export function createForeman(opts) {
       return kill(r, g.rule === 'turns' ? 'turns' : 'time', now);
     }
     if (now - r.changedAt >= noSaveMinutes * MIN) return kill(r, 'no-save', now);
-    if (now - r.lastRunningAt >= runningMinutes * MIN) {
+    // A foreman stopped right after it started the worker kept no time of a Running: line: counted from the run's start (a
+    // number less nothing is never 10 minutes, so an adopted run said nothing more and was never saved from outside).
+    if (now - (r.lastRunningAt ?? r.startedAt) >= runningMinutes * MIN) {
       // An adopted worker's pid is checked again before each Running: it may have ended and the pid gone to another.
       if (r.adopted && !(await stillOurs(r))) { r.exited = true; return; }
       await post(runningLine(r.job, me, now));
@@ -1011,6 +1089,7 @@ export function createForeman(opts) {
     r.state = 'ending';
     r.endedAt = r.endedAt ?? now;
     if (!r.ended) r.ended = r.result ? (r.result.subtype === 'error_max_turns' ? 'turns' : 'result') : r.exitCode === 0 ? 'exit' : 'failed';
+    const back = r.ended === 'no-save' || r.ended === 'env';
     saveState();
     if (r.dir && existsSync(r.dir)) {
       try { r.gateLog = gateLogCounts(readFileSync(join(r.dir, `${JOB_FILE}.log`), 'utf8')); } catch { r.gateLog = null; }
@@ -1018,14 +1097,18 @@ export function createForeman(opts) {
         const after = await outsideNow();
         r.outside = [...after].filter((x) => !r.outsideBefore.has(x)).length;
       }
-      // The runs JSON before any verdict (part2 §5c), committed on the branch with no arm (T3); the arm stays here.
-      writeRuns(r);
+      // The runs JSON before any verdict (part2 §5c), committed on the branch with no arm (T3); the arm stays here. One that
+      // cannot be written, or a release that fails, is said, and never keeps the work from its commit, its push and its last line.
+      try { writeRuns(r); } catch (e) { note(`${r.job}: its numbers could not be written (${e?.code || e?.message})`); }
       const killed = ['turns', 'time', 'no-save', 'stopped', 'lost'].includes(r.ended);
       await save(r, killed ? `${r.job}: what was on disk when the foreman ended the run (${r.ended}, unfinished)` : `${r.job}: the run's numbers (${RUNS_DIR}/${r.job}-${r.try}.json)`, killed ? '(unfinished)' : '');
-      const back = r.ended === 'no-save' || r.ended === 'env';
-      if (existsSync(join(r.dir, JOB_FILE))) jobTool(r, ['release', '--machine', me, ...(back ? ['--back'] : []), ...(data ? ['--data', data] : [])]);
-      if (back) { const m = mine.find((x) => x.job === r.job && !x.back); if (m) m.back = iso(now); else mine.push({ job: r.job, machine: me, at: iso(now), back: iso(now) }); }
+      if (existsSync(join(r.dir, JOB_FILE))) {
+        try { jobTool(r, ['release', '--machine', me, ...(back ? ['--back'] : []), ...(data ? ['--data', data] : [])]); } catch (e) { note(`${r.job}: not released in its folder (${e?.code || e?.message})`); }
+      }
     }
+    // Given back, so this machine leaves it alone for the claim's 2 hours (job.mjs notNext), also when it never had a folder:
+    // while its fetch or its worktree failed it was claimed and given back again and again, a post a minute.
+    if (back) { const m = mine.find((x) => x.job === r.job && !x.back); if (m) m.back = iso(now); else mine.push({ job: r.job, machine: me, at: iso(now), back: iso(now) }); }
     r.pushFrom = now;
     r.pushTries = 0;
     await pushAndPost(r, now);
@@ -1066,7 +1149,7 @@ export function createForeman(opts) {
         : `Done: ${r.job} ${commit} branch ${r.branch} ${minutes} min ended ${r.ended}${pushed ? '' : ' pushed no'}`;
     r.state = 'done';
     saveState();
-    await post(r.doneLine);
+    await say(r);
   }
 
   /**
@@ -1076,7 +1159,6 @@ export function createForeman(opts) {
   async function slotsLine(messages, now) {
     if (slotsSaid) return;
     const p = await project(now);
-    slotsSaid = true;
     const total = Math.min(slots, p.gate.rules?.workers?.value ?? 3);
     let last = null;
     for (const m of messages) {
@@ -1086,6 +1168,7 @@ export function createForeman(opts) {
       }
     }
     if (last !== total) await post(`Slots: ${me} ${total} free ${Math.max(0, total - runs.filter(active).length)}`);
+    slotsSaid = true;
   }
 
   // -- the tick ------------------------------------------------------------------------------------------------------------
@@ -1098,8 +1181,9 @@ export function createForeman(opts) {
       // The first tick adopts what an earlier foreman of this machine left (job cl6b).
       if (!recovered) await recover(now);
       advance(now);
-      for (const r of live('running', 'killing')) await watch(r, now);
-      for (const r of live('pushing')) if (now >= r.nextPushAt) await pushAndPost(r, now);
+      for (const r of live('done')) if (r.unsaid) await step(r, () => say(r));
+      for (const r of live('running', 'killing')) await step(r, () => watch(r, now));
+      for (const r of live('pushing')) if (now >= r.nextPushAt) await step(r, () => pushAndPost(r, now));
       let messages = null;
       try { messages = await room.read(); } catch (e) { note(`the room cannot be read (${String(e?.message || e).slice(0, 120)}): nothing new starts; running workers go on`); }
       if (messages) {
@@ -1133,11 +1217,11 @@ export function createForeman(opts) {
     stopping = true;
     if (!killAll) return;
     const now = clock.now();
-    for (const r of live('running')) await kill(r, 'stopped', now);
+    for (const r of live('running')) await step(r, () => kill(r, 'stopped', now));
     await settled(KILL_GRACE_MS);
-    for (const r of live('killing')) { if (!gone(r)) await killPid(r, true); }
+    for (const r of live('killing')) await step(r, async () => { if (!gone(r)) await killPid(r, true); });
     await settled(KILL_GRACE_MS);
-    for (const r of live('killing')) if (gone(r)) await end(r, clock.now());
+    for (const r of live('killing')) if (gone(r)) await step(r, () => end(r, clock.now()));
   }
 
   async function dryRun() {
@@ -1192,12 +1276,13 @@ function findRepo(from) {
 
 /**
  * The link the listening chat's hook finds the foreman by (job cl6b): <git common dir>/aisle-foreman/<machine>/link.json,
- * naming the outbox it writes and the room file it reads, and its pid. Kept after it stops, so its last lines still go out.
+ * naming the outbox it writes and the room file it reads, its pid, and its folder (`repo`): the hook of a chat in a worktree
+ * that listens to another room than that folder passes it over. Kept after it stops, so its last lines still go out.
  */
-export function writeLink(dir, { machine, pid, room, outbox }) {
+export function writeLink(dir, { machine, pid, room, outbox, repo }) {
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `${LINK_FILE}.${process.pid}.tmp`);
-  writeFileSync(tmp, `${JSON.stringify({ v: 1, machine, pid, room, outbox, at: new Date().toISOString() }, null, 1)}\n`);
+  writeFileSync(tmp, `${JSON.stringify({ v: 1, machine, pid, room, outbox, repo, at: new Date().toISOString() }, null, 1)}\n`);
   renameSync(tmp, join(dir, LINK_FILE));
 }
 
@@ -1285,15 +1370,17 @@ export async function main(argv = process.argv.slice(2), { env = process.env, ou
       return 0;
     }
     const unlock = await takeLock(a.machine);
-    writeLink(stateDirOf(repo, a.machine), { machine: a.machine.toLowerCase(), pid: process.pid, room: roomFile, outbox });
+    writeLink(stateDirOf(repo, a.machine), { machine: a.machine.toLowerCase(), pid: process.pid, room: roomFile, outbox, repo });
     let stops = 0, done = false;
     const onSignal = () => { stops++; if (stops === 1) { out('foreman: stopping: nothing new starts; running workers go on to their caps (a second stop ends them)'); f.stop(); } else f.stop({ kill: true }).then(() => { done = true; }); };
     process.on('SIGINT', onSignal);
     process.on('SIGTERM', onSignal);
-    await f.tick();
+    // A look that fails whole (the runs an earlier foreman left cannot be read) is said, and the next one tries again.
+    const look = () => f.tick().catch((e) => err(`foreman: ${String(e?.message || e).slice(0, 200)}; the next look tries again`));
+    await look();
     while (!done) {
       await new Promise((d) => setTimeout(d, a.tick * 1000));
-      await f.tick();
+      await look();
       if (stops && !f.runs().some((r) => ['pending', 'starting', 'running', 'killing', 'ending', 'pushing'].includes(r.state))) done = true;
     }
     unlock();

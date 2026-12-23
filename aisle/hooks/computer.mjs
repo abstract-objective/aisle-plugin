@@ -27,10 +27,15 @@ async function textOf($, file) {
   }
 }
 
-/** This computer's id: the one kept in the data folder, else a new one written there and read back. Null on failure. */
+/**
+ * This computer's id: the one kept in the data folder, else a new one written there and read back. Null on failure. One that
+ * is there and cannot be read at this moment (held by a virus scanner, a backup) is not "none": it throws, so this one call
+ * names no computer, and the id stays. Read through textOf it was taken for none and a new one written over it, and the room
+ * knew one computer as two from then on (mission bugs, 2026-12-23).
+ */
 async function computerIdOf($, data) {
   const file = `${data}/${COMPUTER_ID_FILE}`;
-  const kept = parseComputerId(await textOf($, file));
+  const kept = (await $.fs.exists(file)) ? parseComputerId(String(await $.fs.read(file))) : null;
   if (kept) return kept;
   await $.fs.write(file, `${newComputerId()}\n`);
   // Read back, so two chats that made one at the same moment both use the one that stayed.

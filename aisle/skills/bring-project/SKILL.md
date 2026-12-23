@@ -8,8 +8,8 @@ allowed-tools:
 
 Your user wants the project in this folder to start in AIsle from what it already is, not from an empty
 plan (D75). You write two files in the project, `aisle/GOAL.md` and `aisle/PLAN.md`, show them to your
-user, and post the plan to the project's room only when they say yes. Only the plan leaves this
-computer: never code, never file contents, never anything that looks like a key, token or password,
+user, and post the plan to the project's room only when they say yes. The room gets only the
+plan: never code, never file contents, never anything that looks like a key, token or password,
 and no names of customers, patients or outside contacts (the team's own names only).
 
 ## 0. The project's folder

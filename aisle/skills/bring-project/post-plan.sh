@@ -69,6 +69,8 @@ BEGIN {
   # U+205F, U+3000 and U+FEFF. The quotes readGoal drops, “ and ”, beside the plain one.
   UWS = sprintf("%c%c|%c%c%c|%c%c[%c-%c%c%c%c]|%c%c%c|%c%c%c|%c%c%c", 194, 160, 225, 154, 128, 226, 128, 128, 138, 168, 169, 175, 226, 129, 159, 227, 128, 128, 239, 187, 191)
   ANYWS = "([" WS "]|" UWS ")"
+  # U+0085, U+2028 and U+2029, which a room makes a line end: a blank here, as plan.mjs oneLine makes them.
+  BRK = sprintf("%c%c|%c%c[%c%c]", 194, 133, 226, 128, 168, 169)
   LQ = sprintf("%c%c%c", 226, 128, 156); RQ = sprintf("%c%c%c", 226, 128, 157)
   GOALMOST = 200   # the project's goal, at most this many characters: the engine's PROJECT_GOAL_MOST (plan.mjs)
   nm = 0
@@ -85,14 +87,16 @@ FILENAME == "./GOAL.md" { G[++NG] = $0; next }
 # OWN, and its goal field's words in OG (HASG when it has one).
 FILENAME == "./PLAN.md" && !OWN {
   r = $0
+  if (r ~ HI) gsub(BRK, " ", r)
   if (FNR == 1 && substr(r, 1, 3) == BOM) r = substr(r, 4)
   sub(/\r$/, "", r)
-  if (r !~ ("^[" WS "]*(```|~~~)")) ownerline(r, FNR)
+  if (r !~ ("^" ANYWS "*(```|~~~)")) ownerline(r, FNR)
 }
 # Every line, its line end made \n as the room stores it (a lone \r ends a line too), and the plan's, archive's,
 # summary's and status's mark of byte order left out.
 {
   line = $0
+  if (line ~ HI) gsub(BRK, " ", line)
   if (FNR == 1 && substr(FILENAME, 1, 11) != "./missions/" && substr(line, 1, 3) == BOM) line = substr(line, 4)
   sub(/\r$/, "", line)
   if (line == "") { L[FILENAME, ++N[FILENAME]] = ""; next }
@@ -116,9 +120,11 @@ function points(s,   n, i, b, u) {
   for (i = 1; i <= n; i++) { b = ORD[substr(s, i, 1)]; if (b < 128 || b >= 192) u++ }
   return u
 }
-function rtrim(s) { sub("[" WS "\n]+$", "", s); return s }
-function ltrim(s) { sub("^[" WS "\n]+", "", s); return s }
-function blank(s) { return s ~ ("^[" WS "]*$") }
+# As JavaScript trims: every blank of its \s, a no-break space too (Option and Space on a Mac, or a paste from a page). With
+# ASCII blanks alone a line "Plan:" and such a space was posted, and took the place of the room's whole plan.
+function rtrim(s) { if (s !~ HI) { sub("[" WS "\n]+$", "", s); return s } if (match(s, "(\n|" ANYWS ")+$")) s = substr(s, 1, RSTART - 1); return s }
+function ltrim(s) { if (s !~ HI) { sub("^[" WS "\n]+", "", s); return s } if (match(s, "^(\n|" ANYWS ")+")) s = substr(s, RLENGTH + 1); return s }
+function blank(s) { return s ~ HI ? s ~ ("^" ANYWS "*$") : s ~ ("^[" WS "]*$") }
 function take(f, b,   i) { BC[b] = N[f] + 0; for (i = 1; i <= BC[b]; i++) BL[b, i] = L[f, i] }
 function push(b, s) { BL[b, ++BC[b]] = s }
 function trimend(b) {
@@ -132,12 +138,15 @@ function trimstart(b,   i, k) {
 }
 # A line the room would read as the start of a block (plan.mjs markerShaped): a plan holding one cannot be posted.
 function shaped(l,   t, w, nn) {
-  t = rtrim(ltrim(l))
+  if (l !~ /(Plan|Summary|Status|Briefs|Done)/) return 0
+  t = blanks(rtrim(ltrim(l)))
   if (t ~ /^(Plan|Summary|Status|Briefs|Done):$/) return 1
-  if (t !~ ("^(Plan|Summary|Status|Briefs|Done)[" WS "]+[0-9]+/[0-9]+[" WS "]+#[a-z0-9]+:$")) return 0
-  split(t, w, "[" WS "]+"); split(w[2], nn, "/")
+  if (t !~ /^(Plan|Summary|Status|Briefs|Done) [0-9]+\/[0-9]+ #[a-z0-9]+:$/) return 0
+  split(t, w, " "); split(w[2], nn, "/")
   return length(nn[1]) <= 3 && length(nn[2]) <= 3 && length(w[3]) <= 14
 }
+# An id as a brief's first line may say it (plan.mjs BRIEF_HEAD): a letter or a digit, then those, ".", "_" and "-", 41 in all.
+function isid(s) { return s ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ && length(s) <= 41 }
 # A trimmed line that names an archive's Done: block (plan.mjs DONE_REF): "Done: #<1-12 of a-z0-9>", or that and
 # " in <1-3 digits> parts". Lengths are counted, not written as {m,n}, which not every awk reads.
 function isref(t,   w) {
@@ -263,7 +272,7 @@ END {
     nb++; KN[nb] = "Summary"; BC[nb] = 0; e = 0
     for (i = 1; i <= N["./SUMMARY.md"]; i++) {
       l = L["./SUMMARY.md", i]
-      if (rtrim(ltrim(l)) ~ ("^#[" WS "]")) continue
+      if (rtrim(ltrim(l)) ~ ("^#" ANYWS)) continue
       if (l == "") { if (e++) continue } else e = 0
       push(nb, l)
     }
@@ -283,6 +292,14 @@ END {
   if (nm > 0) {
     nb++; KN[nb] = "Briefs"; BC[nb] = 0
     for (m = 1; m <= nm; m++) {
+      # A file whose name is no id, or a line of a brief that reads as another's first, is refused as planMessages refuses it.
+      if (!isid(MID[m])) fail("Cannot pack the plan: the brief \"" MID[m] "\" has a name the room cannot read as an id (letters and digits, then \".\", \"_\" and \"-\" too, 41 at most); rename missions/" MID[m] ".md or move it out of missions/")
+      for (i = 1; i <= N[MF[m]]; i++) {
+        if (L[MF[m], i] !~ /Brief /) continue
+        l = rtrim(ltrim(L[MF[m], i]))
+        if (substr(l, 1, 6) == "Brief " && substr(l, length(l), 1) == ":" && isid(substr(l, 7, length(l) - 7)))
+          fail("Cannot pack the plan: the brief \"" MID[m] "\" has a line \"" l "\" that would read as the start of another brief; change that line")
+      }
       if (m > 1) push(nb, "")
       push(nb, "Brief " MID[m] ":")
       take(MF[m], 0); trimend(0)
@@ -334,7 +351,7 @@ END {
     for (j = 1; j <= np; j++) {
       head = KN[b] " " j "/" np " #" st ":\n"
       C[++nc] = head P[j]; CU[nc] = length(head) + PU[j]
-      CW[nc] = match(C[nc], "[" WS "\n]+$") ? RLENGTH : 0
+      CW[nc] = units(substr(C[nc], length(rtrim(C[nc])) + 1))
     }
   }
   # Blocks share a message while the message, its blank end aside, stays within max.
@@ -343,7 +360,7 @@ END {
     if (no && OU[no] + 2 + CU[c] - CW[c] <= max) { O[no] = O[no] "\n\n" C[c]; OU[no] += 2 + CU[c]; continue }
     O[++no] = C[c]; OU[no] = CU[c]
   }
-  for (c = 1; c <= no; c++) { t = rtrim(O[c]); OU[c] -= length(O[c]) - length(t); O[c] = t }
+  for (c = 1; c <= no; c++) { t = rtrim(O[c]); OU[c] -= units(substr(O[c], length(t) + 1)); O[c] = t }
 
   if (part != "") {
     if (part + 0 < 1 || part + 0 > no) fail("--part takes 1 to " no ".")

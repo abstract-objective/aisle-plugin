@@ -60,6 +60,14 @@ export function gatePlanFiles(planPath = 'aisle/PLAN.md') {
 }
 
 const GLOB = /[*?[\]{}]/;
+/** The "[…]" at `i` of a glob → { end, src }, or null when it is no class ("[post-id]"). A verbatim copy of plan.mjs's, pinned by gate.test.mjs. */
+export function globClassAt(g, i) {
+  const end = g.indexOf(']', i + 1);
+  if (end < 0 || end - i > 100) return null;
+  const src = `[${g.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`;
+  try { new RegExp(src); } catch { return null; }
+  return { end, src };
+}
 /** A glob as owns writes it → a RegExp over a whole path (oversee.mjs globRegExp). */
 export function globRegExp(glob) {
   let re = '', i = 0, brace = 0;
@@ -70,7 +78,7 @@ export function globRegExp(glob) {
       if (g[i + 1] === '*') { i += 2; if (g[i] === '/') { re += '(?:.*/)?'; i++; } else re += '.*'; continue; }
       re += '[^/]*';
     } else if (c === '?') re += '[^/]';
-    else if (c === '[') { const end = g.indexOf(']', i + 1); if (end < 0) re += '\\['; else { re += `[${g.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`; i = end; } }
+    else if (c === '[') { const cls = globClassAt(g, i); if (!cls) re += '\\['; else { re += cls.src; i = cls.end; } }
     else if (c === '{') { re += '(?:'; brace++; }
     else if (c === '}' && brace) { re += ')'; brace--; }
     else if (c === ',' && brace) re += '|';
@@ -95,7 +103,9 @@ export function inOwns(path, ownsPaths = []) {
   const parts = p.split('/');
   return ownsPaths.some((item) => {
     const o = String(item).replace(/\/$/, '');
-    if (!GLOB.test(o)) return p === o || p.startsWith(`${o}/`);
+    // The item as a name comes first: a file or folder may hold a glob's signs in its own ("app/blog/[slug]/page.tsx").
+    if (p === o || p.startsWith(`${o}/`)) return true;
+    if (!GLOB.test(o)) return false;
     const re = globRegExp(o);
     for (let k = parts.length; k >= 1; k--) if (re.test(parts.slice(0, k).join('/'))) return true;
     return false;
@@ -582,8 +592,8 @@ export function planJobs(text) {
     let status = '', ev = '';
     for (const f of line.slice(m[0].length).split(' | ').slice(1).map((x) => x.trim())) {
       let g;
-      if (/^done when\s*:?/i.test(f)) break;
-      if ((g = /^status\s*:?\s*(.*)$/i.exec(f))) status = g[1].trim().toLowerCase();
+      if (/^done when(?![\w-])/i.test(f)) break;
+      if ((g = /^status(?![\w-])\s*:?\s*(.*)$/i.exec(f))) status = g[1].trim().toLowerCase();
       else if ((g = /^evidence\s*:\s*(.*)$/i.exec(f))) ev = g[1];
     }
     const good = evidenceKinds(ev).filter((k) => k && k !== 'none recorded').length;

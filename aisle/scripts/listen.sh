@@ -67,6 +67,12 @@ TAB="${IFS:1:1}"
 NL="${IFS:2:1}"
 q='"'
 
+# Every curl in this script is given each file it opens by a name inside the folder it runs in, never by its whole path, and
+# text a person wrote goes to it on stdin: on Windows curl.exe takes its arguments in the PC's old code page, where a letter
+# that page lacks becomes a question mark. In a user folder named in Cyrillic letters on an English Windows it could open
+# neither its header nor its answer, so no chat there ever listened, and a file named so was told to the room as question
+# marks (mission bugs, 2026-12-23).
+
 umask 077
 # The presence worker is this script again, started with the clone it serves and nothing on stdin.
 WORKER=''
@@ -437,19 +443,69 @@ same_file() {
 # that said yes ($2, from its worker): where a folder that never had anything to do with AIsle is, is
 # never written down (0.3.7 before the second fix check wrote every folder a chat started in).
 spell() { printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '_' | tr -s '_' | sed 's/^_*//;s/_*$//'; }
+# That spelling leaves out every byte but those, so two folders can share one: two projects side by side whose names are in
+# Greek or Japanese letters, "C++" and "C#", "my app" and "my_app". A yes said in one was a yes in the other, which then told
+# that room its file names and took its listening (mission bugs, 2026-12-23). So the notes under a spelling are a folder's
+# only when their own note of where it is ("path", a clone's "common") names it, and the notes of another folder with that
+# spelling lie under a hash of its whole name. A place, into PLACE: slashes one way, C: for /c/, none at its end.
+place_of() {
+  local b='' two='//' one='/'
+  [ -s "$DATA/backslash" ] || awk 'BEGIN { printf "%c", 92 }' > "$DATA/backslash"
+  IFS= read -r -d '' b < "$DATA/backslash"
+  PLACE="$1"
+  [ -n "$b" ] && PLACE="${PLACE//"$b"/$one}"
+  while [ "${PLACE//"$two"/$one}" != "$PLACE" ]; do PLACE="${PLACE//"$two"/$one}"; done
+  case "$PLACE" in /[A-Za-z]/*|/[A-Za-z]) PLACE="${PLACE:1:1}:${PLACE:2}" ;; esac
+  [ "$PLACE" = / ] || PLACE="${PLACE%/}"
+}
+# Are $1 and $2 one place: one text in any case, or one folder to this computer (Windows and a Mac open it by a name in other
+# case, which bash knows for a-z alone, and a Mac by both ways an accent is written)?
+same_place() {
+  local p r=1
+  place_of "$1"
+  p="$PLACE"
+  place_of "$2"
+  shopt -s nocasematch
+  [[ "$p" == "$PLACE" ]] && r=0
+  shopt -u nocasematch
+  [ "$r" = 0 ] || [ "$p" -ef "$PLACE" ]
+}
+# Is the place noted in the file $1 the place $2? Yes too when nothing is noted.
+noted_is() {
+  local p=''
+  [ -f "$1" ] && IFS= read -r p < "$1"
+  [ -z "$p" ] || same_place "$p" "$2"
+}
+whole_name() { place_of "$1"; printf 'whole:%s' "$PLACE" | LC_ALL=C tr 'A-Z' 'a-z' | sha | cut -c1-16; }
+# Where the version before took a folder for another one whose yes stands, that yes no longer counts in it. A chat that starts
+# there says so, once: its first hook leaves "$DATA/apart-<its new name>", which is emptied here.
+apart_line() {
+  [ -s "$DATA/apart-${FOLDER##*/}" ] || return 0
+  : > "$DATA/apart-${FOLDER##*/}"
+  echo 'AIsle: until this version the plugin took this folder and another one on this computer for the same, so the yes to listen said there counted here too. It no longer does: chats in this folder listen to no room now. Tell your user in one line, and that they can say "listen here" if this folder should.' >&2
+  woke_mark; exit 2
+}
 folder_of() {
-  local l n lines
+  local l n lines was=''
   FO=''
   slurp_big "$DATA/spellings"
   case "$NL$SL" in
     *"$NL$1$TAB"*)
       lines_of lines
-      for l in "${lines[@]}"; do [ "${l%%"$TAB"*}" = "$1" ] && { FO="$DATA/folders/${l#*"$TAB"}"; return 0; }; done
+      for l in "${lines[@]}"; do
+        [ "${l%%"$TAB"*}" = "$1" ] || continue
+        FO="$DATA/folders/${l#*"$TAB"}"
+        noted_is "$FO/path" "$1" && return 0
+        was="$FO"
+      done
       ;;
   esac
   if [ -n "$2" ]; then n=$(printf '%s' "$2" | sha | cut -c1-16); else n=$(spell "$1" | sha | cut -c1-16); fi
+  noted_is "$DATA/folders/$n/path" "$1" || n=$(whole_name "$1")
   FO="$DATA/folders/$n"
-  { [ -n "$2" ] || [ -d "$FO" ]; } || return 0
+  # Taken for another folder by the version before: kept under its own name from here on.
+  [ -n "$was" ] && [ -f "$was/answered" ] && [ ! -f "$was/stopped" ] && [ ! -d "$FO" ] && [ ! -f "$DATA/apart-$n" ] && put "$DATA/apart-$n" "${was##*/}"
+  { [ -n "$2" ] || [ -n "$was" ] || [ -d "$FO" ]; } || return 0
   case "$1" in *"$TAB"*|*"$NL"*) return 0 ;; esac
   printf '%s%s%s%s' "$1" "$TAB" "$n" "$NL" >> "$DATA/spellings"
 }
@@ -518,10 +574,25 @@ if [ -z "$WORKER" ]; then
   FOLDER="$FO"
 fi
 
-# This folder's credential: made once on this computer, shown to nobody.
+# This folder's credential: made once on this computer, shown to nobody. It is kept in two files, "token" and the header made
+# from it, and a computer that stops dead right after the first yes can leave either one empty or full of NULs: nothing
+# compared them, so "listen here" gave the fingerprint of one and the listener showed the other, and the folder was
+# refused for good, whatever its person said (mission bugs, 2026-12-23). So each is made again from the other when it is not
+# of its form (header_of), and a new token only when neither is.
+TOKEN_FORM='^watch_[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$'
+# What the folder's notes $1 keep of it: TK the token, and TH the header's, each empty unless it has the token's form.
+token_kept() {
+  TK='' TH=''
+  [ -f "$1/token" ] && { IFS= read -r TK < "$1/token" || :; }
+  [ -f "$1/header" ] && { IFS= read -r TH < "$1/header" || :; }
+  TH="${TH#Authorization: Bearer }"
+  [[ $TK =~ $TOKEN_FORM ]] || TK=''
+  [[ $TH =~ $TOKEN_FORM ]] || TH=''
+} 2>/dev/null
 folder_token() {
   mkdir -p "$FOLDER" || exit 0
-  if [ ! -s "$FOLDER/token" ]; then
+  header_of "$FOLDER"
+  if [ -z "$TK" ]; then
     printf 'watch_%s.%s' "$(head -c 16 /dev/urandom | b64url)" "$(head -c 32 /dev/urandom | b64url)" > "$FOLDER/token"
     printf '%s' "$dir" > "$FOLDER/path"
     log "made a listener token for $dir"
@@ -530,7 +601,18 @@ folder_token() {
 }
 fingerprint() { printf '%s.%s' "${1%%.*}" "$(printf '%s' "${1#*.}" | sha)"; }
 # The header curl reads the credential from, so it is never on a command line anyone can list.
-header_of() { [ -s "$1/header" ] || put "$1/header" "Authorization: Bearer $(cat "$1/token")"; }
+# Where both files are whole and differ, the header's is the one the room knows: every question carried it, and the version
+# before made a new token beside it when the token's file was damaged. Unless it is only the start of the token: cut short.
+header_of() {
+  token_kept "$1"
+  [ "$TK" = "$TH" ] && return 0
+  if [ -n "$TH" ] && [[ $TK != "$TH"* ]]; then
+    put "$1/token" "$TH"
+    TK="$TH"
+    log "took the listener token of folder ${1##*/} from its header: its own file was damaged"
+  else put "$1/header" "Authorization: Bearer $TK"
+  fi
+}
 
 # The list the edit hook reads first (see yes_key): every folder here that said yes and did not say
 # stop since, and every worktree of a clone that said yes (D46). Kept up to date by each folder's own
@@ -617,6 +699,7 @@ clone_of() {
   case "$COMMON" in /*|[A-Za-z]:/*) ;; *) return 1 ;; esac
   case "$TOP" in /*|[A-Za-z]:/*) ;; *) return 1 ;; esac
   CID=$(spell "$COMMON" | sha | cut -c1-16)
+  noted_is "$DATA/clones/$CID/common" "$COMMON" || CID=$(whole_name "$COMMON")
   CLONE="$DATA/clones/$CID"
 }
 # A path with its "." and ".." parts worked out, by bash alone, into NORMAL.
@@ -948,11 +1031,13 @@ transcript_of() {
 # transcript's time costs one program (find), only once the beat is old, at a start, a reply or a stop, never per poll. A
 # transcript this hook cannot find (no transcript_path, or kept in another project's folder) is taken as unchanged, so
 # the beat alone decides. A chat working through a long turn runs no loop, so no beat, and its transcript keeps it live.
+# A beat more than 120 s ahead is of a clock that ran ahead and was set right since: it counts as none, or a chat closed
+# meanwhile stayed the folder's listener for as long as the clock had been ahead (mission bugs, 2026-12-23).
 gone() {
   local b='' tp
   if [ -n "$1" ] && [ "$1" = "$helper" ] && [ -f "$FOLDER/beat" ]; then
     IFS= read -r b < "$FOLDER/beat" || :
-    case "$b" in ''|*[!0-9]*) ;; *) stamp; [ $(( NOW - b )) -le 120 ] && return 1 ;; esac
+    case "$b" in ''|*[!0-9]*) ;; *) stamp; [ $(( NOW - b )) -le 120 ] && [ $(( b - NOW )) -le 120 ] && return 1 ;; esac
   fi
   field transcript_path
   [ -n "$FV" ] || return 0
@@ -1099,7 +1184,7 @@ give_up() {
   { [ -n "$k" ] && [ -s "$DATA/folders/$k/header" ] && [ -s "$d/repo" ]; } || return 0
   read -r repo < "$d/repo"
   [ -n "$repo" ] || return 0
-  ( nohup curl -sS -m 10 -A "aisle-plugin/${VER:-0.0.0}" -o /dev/null -H "@$DATA/folders/$k/header" -H 'Content-Type: text/tab-separated-values' --data-binary "aisle-presence${TAB}1${NL}repo${TAB}${repo}${NL}" "${U%/watch}/presence" </dev/null >/dev/null 2>&1 & )
+  ( cd "$DATA/folders/$k" && { nohup curl -sS -m 10 -A "aisle-plugin/${VER:-0.0.0}" -o /dev/null -H @header -H 'Content-Type: text/tab-separated-values' --data-binary "aisle-presence${TAB}1${NL}repo${TAB}${repo}${NL}" "${U%/watch}/presence" </dev/null >/dev/null 2>&1 & } )
 }
 
 # Is version $1 older than $2? Dotted numbers, part by part, by bash alone; a missing part is 0.
@@ -1197,13 +1282,23 @@ worker_up() {
 # once and keeps them by the letters of each path (see yes_key), as bash variables: a line is never changed
 # once written, and read again for every worktree at every pass they cost 2.1 s of a pass on Ofir's PC.
 known() {
-  local id sp v l hits
+  local id sp v l hits seen=''
   WID='' WFOLDER='' WGD=''
   if [ -z "$KNOWN_READ" ]; then
     KNOWN_READ=1
     slurp "$c/known"
     lines_of hits
-    for l in "${hits[@]}"; do known_keep "$l"; done
+    for l in "${hits[@]}"; do
+      # The version before gave two worktrees that share a spelling one name: the line of the second is passed over, so that
+      # it is named anew below.
+      id="${l#*"$TAB"}"
+      id="${id%%"$TAB"*}"
+      case "$NL$seen" in
+        *"$NL$id$TAB"*) v="$NL$seen"; v="${v#*"$NL$id$TAB"}"; same_place "${v%%"$NL"*}" "${l%%"$TAB"*}" || continue ;;
+        *) seen="$seen$id$TAB${l%%"$TAB"*}$NL" ;;
+      esac
+      known_keep "$l"
+    done
   fi
   yes_key "$1"
   v="AISLE_KNOWN_$key"
@@ -1222,6 +1317,15 @@ known() {
   WGD=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
   sp=$(spell "$1")
   WID=$(printf 'aisle-worktree:%s:%s' "$salt" "$sp" | sha | cut -c1-16)
+  # And two worktrees of the clone that share a spelling were one to the room, each report of one taking the other's list
+  # away: the second has its name from its whole path (above place_of).
+  slurp "$c/known"
+  lines_of hits
+  for l in "${hits[@]}"; do
+    [[ $l == *"$TAB$WID$TAB"* ]] || continue
+    same_place "${l%%"$TAB"*}" "$1" || WID=$(printf 'aisle-worktree:%s:%s' "$salt" "$(whole_name "$1")" | sha | cut -c1-16)
+    break
+  done
   folder_of "$1" "$sp"
   WFOLDER="$FO"
   l="$1$TAB$WID$TAB$WFOLDER$TAB$WGD"
@@ -1406,21 +1510,24 @@ active() {
   keep "$a" "$ACT $PASS_AT $head"
 }
 
-# One look at a worktree: its list kept in the clone's notes, and a line for the report to come. What a
-# pass gathers goes into COVERED, INDEX, WTS, ACTS and CURRENT, each written once after the pass (pass),
-# and the worktrees that said stop into STOPS, for the report.
+# One look at a worktree: its list kept in the clone's notes, and a line for the report to come. What it has in
+# each of the pass's lists (COVERED, INDEX, WTS, ACTS, IDS, CURRENT, each written once after the pass, and STOPS, the
+# worktrees that said stop, for the report) is kept at its place in git's list, WT_N, in IN_COVERED and so on: the
+# pass joins them, and what one that rests has in them stands (look).
+REST_AFTER=86400
 one_worktree() {
-  local w="$1" L line head='' mb key='' st='' seen='' was='' hash='' qhash='' more='' made='' OWN='' sn lk due=''
+  local w="$1" L line head='' mb key='' st='' seen='' was='' hash='' qhash='' more='' made='' OWN='' sn lk due='' n=$WT_N
+  REST[n]='' IN_CURRENT[n]='' IN_STOPS[n]='' IN_COVERED[n]='' IN_INDEX[n]='' IN_WTS[n]='' IN_IDS[n]='' IN_ACTS[n]=''
   MOVED=''
   [ -d "$w" ] || return 0
   known "$w" || return 0
-  CURRENT="$CURRENT$w$TAB$WID$TAB$WFOLDER$TAB$WGD$NL"
+  IN_CURRENT[n]="$w$TAB$WID$TAB$WFOLDER$TAB$WGD$NL"
   # Left out when its own folder said stop, whoever said yes for the clone, and named to the room as one to
   # forget (report).
-  [ -f "$WFOLDER/stopped" ] && { STOPS="$STOPS$WID$NL"; return 0; }
-  COVERED="$COVERED$w$NL"
+  [ -f "$WFOLDER/stopped" ] && { IN_STOPS[n]="$WID$NL"; return 0; }
+  IN_COVERED[n]="$w$NL"
   yes_key "$w"
-  INDEX="$INDEX$key$TAB$WID$NL"
+  IN_INDEX[n]="$key$TAB$WID$NL"
   { [ -n "$base" ] && [ -z "$shallow" ]; } || return 0
   L="$c/w/$WID"
   # This copy's notes on the list ("$L.q", "$L.f", "$L.qh") stand only for the list they were made from.
@@ -1513,10 +1620,28 @@ one_worktree() {
   fi
   # Halfway through a merge the notes are kept as they are, and their hashes worked out for this pass.
   [ -n "$OWN" ] || hashes merging
-  WTS="$WTS$WID$TAB$hash$TAB$head$TAB$WGD$NL"
-  IDS="$IDS$WID "
+  IN_WTS[n]="$WID$TAB$hash$TAB$head$TAB$WGD$NL"
+  IN_IDS[n]="$WID "
   active "$w"
-  ACTS="$ACTS$ACT$TAB$WID$TAB$qhash$NL"
+  IN_ACTS[n]="$ACT$TAB$WID$TAB$qhash$NL"
+  # It rests from here (look): not halfway through a merge (no lk then), clean, and its next git status due within one
+  # period (it can be far off once the clock went back).
+  if [ -n "$lk" ] && [ $(( PASS_AT - ACT )) -gt "$REST_AFTER" ] && [[ "$NL$st" != *"$NL"[12u]" "* ]] && [ -n "${!lk}" ] && [ "${!lk}" -le $(( PASS_AT + LOOK_EVERY )) ]; then
+    REST[n]="$w" REST_ID[n]="$WID" REST_DUE[n]="${!lk}"
+  fi
+}
+# The pass's look at the worktree $1, unless it rests (d21, research/d21-cpu/REST-NOTES.md). Every pass looked at every
+# one, 13 tests of files and 3 reads each, 0.1 to 1 ms a piece in Git Bash: with 185 worktrees, most not moved for weeks,
+# the worker held 2% of a core on Ofir's PC (2026-12-23), most of it for this. Now one that has not moved for REST_AFTER
+# seconds, and whose last git status named no file, is not looked at until its next git status is due (once every
+# LOOK_EVERY seconds, at its own moment). It is looked at in the next pass once an edit hook named it (EDITED), and with
+# all the others when pass() says so; one new at its place in git's list has another path. One that said stop never
+# rests, so a yes said there again is heard at once. What is heard later than before, up to LOOK_EVERY seconds after it:
+# a commit, a staging or a checkout with no edit hook before it, so made outside Claude or by a command Claude ran. A
+# function of its own, as bash copies a function whole at each call: 0.2 ms for one_worktree.
+look() {
+  if [ "${REST[WT_N]}" != "$1" ] || [ "$PASS_AT" -ge "${REST_DUE[WT_N]}" ] || [[ $EDITED == *"$NL${REST_ID[WT_N]}$NL"* ]]; then one_worktree "$1"; fi
+  WT_N=$(( WT_N + 1 ))
 }
 
 # Which worktrees the room hears of (0.3.25), into "$TMP/send", one wts line each: the 32 it keeps of a
@@ -1612,7 +1737,7 @@ report() {
     fi
   done
   [ -f "$c/etag" ] && read -r etag < "$c/etag"
-  code=$(curl -sS -m 20 -A "aisle-plugin/${VER:-0.0.0}" -o "$TMP/answer" -w '%{http_code}' -H "@$DATA/folders/$yes/header" -H 'Content-Type: text/tab-separated-values' -H "If-None-Match: ${etag:--}" --data-binary "@$TMP/report" "${U%/watch}/presence" 2>/dev/null)
+  code=$(cd "$TMP" && curl -sS -m 20 -A "aisle-plugin/${VER:-0.0.0}" -o answer -w '%{http_code}' -H @- -H 'Content-Type: text/tab-separated-values' -H "If-None-Match: ${etag:--}" --data-binary @report "${U%/watch}/presence" 2>/dev/null < "$DATA/folders/$yes/header")
   case "$code" in
     200|304)
       # The token the room now holds this clone's lists under, kept in the clone's notes too (sentwith).
@@ -1954,15 +2079,34 @@ pass() {
   # The worktrees an edit hook said Claude was about to edit a file in since the last pass (presence_note):
   # each moved now, though its git status may not show it (a file already not committed, a new one).
   if [ -s "$c/edited" ] && mv -f "$c/edited" "$TMP/edited" 2>/dev/null; then slurp "$TMP/edited"; EDITED="$NL$SL$NL"; fi
+  # No worktree is left at rest (look) in this pass when the base moved, when one was added or removed (git's
+  # folder of them changed: one removed and made again at its path is a new one), when a folder said stop or yes (every
+  # version's stop writes $DATA/yes, after the note that it stopped), or when the clock went back. The mark those two
+  # times are read against is made only then, before the looks: they see what came before it, and what comes after it
+  # is newer, so the next pass sees that. A quiet pass pays two tests for all the worktrees together.
+  if [ "$base" != "$REST_BASE" ] || [ "$PASS_AT" -lt "$REST_AT" ] || [ ! "$common/worktrees" -ot "$TMP/awake" ] || [ ! "$DATA/yes" -ot "$TMP/awake" ]; then
+    : 2>/dev/null > "$TMP/awake"
+    REST=()
+  fi
+  REST_BASE="$base" REST_AT=$PASS_AT WT_N=0
   # One record each, from its "worktree" line to the next one's: the empty lines between them are gone.
   w=''
   for line in "${wl[@]}"; do
     case "$line" in
-      "worktree "*) [ -n "$w" ] && one_worktree "$w"; w="${line#worktree }" ;;
+      "worktree "*) [ -n "$w" ] && look "$w"; w="${line#worktree }" ;;
       bare|prunable*) w='' ;;
     esac
   done
-  [ -n "$w" ] && one_worktree "$w"
+  [ -n "$w" ] && look "$w"
+  # What each has in the lists, in git's order, joined at once: added to each list a worktree at a time, as before, the
+  # lists of 185 were copied whole at each, 0.1 s of a pass.
+  printf -v CURRENT '%s' "${IN_CURRENT[@]:0:WT_N}"
+  printf -v STOPS '%s' "${IN_STOPS[@]:0:WT_N}"
+  printf -v COVERED '%s' "${IN_COVERED[@]:0:WT_N}"
+  printf -v INDEX '%s' "${IN_INDEX[@]:0:WT_N}"
+  printf -v WTS '%s' "${IN_WTS[@]:0:WT_N}"
+  printf -v IDS '%s' "${IN_IDS[@]:0:WT_N}"
+  printf -v ACTS '%s' "${IN_ACTS[@]:0:WT_N}"
   printf '%s' "$WTS" > "$TMP/wts"
   printf '%s' "$ACTS" > "$TMP/act"
   # The worktrees an edit is heard from: in the list the edit hook reads first.
@@ -2204,6 +2348,8 @@ worker_main() {
   SENTWITH=''
   [ -f "$c/sentwith" ] && read -r SENTWITH < "$c/sentwith"
   FORGOT=-
+  # No worktree rests before this worker's own first look at it (pass).
+  REST=() REST_BASE='' REST_AT=0
   rm -rf "$TMP"
   mkdir "$TMP" || exit 0
   # Only in the worker itself. A job of its own killed at once after its fork, before its program starts
@@ -2601,7 +2747,7 @@ case "$tool" in
     NOTE=''
     [ -n "$CLONE" ] && presence_note
     header_of "$TOK"
-    HEADER_FILE="$TOK/header"
+    HEADER_FILE=header
     body="{${q}repo${q}:${q}$repo${q},${q}path${q}:${q}$rel${q},${q}session${q}:${q}$sid${q}}"
     # A room that gave no answer at all is not asked again for a minute, or every edit would wait the full
     # 2 s on it while it is down. An answer of any kind, an error too, rests nothing. By bash alone.
@@ -2611,7 +2757,7 @@ case "$tool" in
     [ -f "$DATA/marks-rest" ] && IFS="$TAB" read -r rested base < "$DATA/marks-rest"
     case "$rested" in ''|*[!0-9]*) rested=0 ;; esac
     if [ "$base" != "${U%/watch}" ] || [ $(( NOW - rested )) -ge 60 ] || [ "$NOW" -lt "$rested" ]; then
-      if ! reply=$(curl -sS -m 2 -A "aisle-plugin/${VER:-0.0.0}" -H "@$HEADER_FILE" -H 'Content-Type: application/json' --data-binary "$body" "${U%/watch}/marks" 2>/dev/null); then
+      if ! reply=$(cd "$TOK" && curl -sS -m 2 -A "aisle-plugin/${VER:-0.0.0}" -H "@$HEADER_FILE" -H 'Content-Type: application/json' --data-binary @- "${U%/watch}/marks" 2>/dev/null <<< "$body"); then
         keep "$DATA/marks-rest" "$NOW$TAB${U%/watch}"
         log "live marks: the room did not answer, so the next minute's edits do not ask it"
       fi
@@ -2819,9 +2965,9 @@ presence_check() {
     [ "$quiet" -gt 0 ] && by=", $quiet of them unchanged for $STALE_DAYS days or more and told by their commits alone"
     [ "$stale" -gt 0 ] && left="$stale unchanged for $STALE_DAYS days or more with no commit to merge"
     [ "$over" -gt 0 ] && left="${left:+$left, }$over past the 32 the room keeps"
-    printf 'unmerged files: told to the room for %s of %s worktree(s) of this clone%s%s, paths and commit ids only ✓ · ' "$sent" "$all" "$by" "${left:+ (left out: $left)}"
+    printf 'unmerged files: told to the room for %s of %s worktree(s) of this clone%s%s, their paths and commit ids with the folder and repository names, never what is in them ✓ · ' "$sent" "$all" "$by" "${left:+ (left out: $left)}"
   else
-    printf 'unmerged files: told to the room for %s worktree(s) of this clone, paths and commit ids only ✓ · ' "$n"
+    printf 'unmerged files: told to the room for %s worktree(s) of this clone, their paths and commit ids with the folder and repository names, never what is in them ✓ · ' "$n"
   fi
   if [ "$mode" = test ]; then printf 'a file that usually changes with one another session has unmerged: the room is testing these warnings, so half are shown'
   else printf 'a file that usually changes with one another session has unmerged: not shown yet, only recorded on this computer for a test'; fi
@@ -3340,7 +3486,7 @@ if [ "$event" = "PostToolUse" ]; then
         exit 0
       fi
       log "asked once whether to listen for $dir"
-      printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin ✓ (version ${VER:-unknown}) on this computer. Nothing in this folder wakes up when somebody writes in the room, and it has never been asked. Ask your user now, one question and nothing else, in your app's question box (in Claude Code, AskUserQuestion; plain text only if there is none): shall this chat listen for the room, yes or no? Options: 'Yes, listen here (Recommended)', because a chat that listens is woken when someone writes, and 'No'. A yes also tells the room which files this clone's worktrees have unmerged changes on and the commits that made them, never what is in them, so parallel sessions can be warned. If yes, call listen_here. If no, call listen_here with the fingerprint off, and say nothing more about it: this is asked once per folder; if nobody answers, one line a day says so."
+      printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}' "AIsle plugin ✓ (version ${VER:-unknown}) on this computer. Nothing in this folder wakes up when somebody writes in the room, and it has never been asked. Ask your user now, one question and nothing else, in your app's question box (in Claude Code, AskUserQuestion; plain text only if there is none): shall this chat listen for the room, yes or no? Options: 'Yes, listen here (Recommended)', because a chat that listens is woken when someone writes, and 'No'. A yes counts for every working copy (git worktree) of this project on this computer, a new one too, without asking there: the room is told which files each has unmerged changes on, the commits that made them and the file Claude is about to edit, never what is in them, so parallel sessions can be warned. If yes, call listen_here. If no, call listen_here with the fingerprint off, and say nothing more about it: this is asked once per folder; if nobody answers, one line a day says so."
       exit 0
       ;;
   esac
@@ -3428,11 +3574,19 @@ fi
 
 # From here on, the listener: SessionStart or Stop.
 
+# This chat's own notes, dated now, once a day: at a start or a reply, and while it listens (the loop below). The hooks module writes
+# this chat's computer, its name in the room and its AIsle servers once, so the sweep below took them from a chat open for
+# more than a week, at its own next reply: it then listened without a name, and its person's other computers never woke it
+# again until somebody typed in it (mission bugs, 2026-12-23).
+# A chat that has none starts no program for it, nor one whose notes were dated today ("said-dated-<chat>" holds the day).
+own_notes() { local f v='' had=(); notes_due=$(( SECONDS + 86400 )); stamp; [ -f "$DATA/said-dated-$sid" ] && { IFS= read -r v < "$DATA/said-dated-$sid" || :; }; [ "$v" = "$DAY" ] && return 0; for f in pc named servers after pid; do [ -f "$DATA/$f-$sid" ] && had+=("$DATA/$f-$sid"); done; [ ${#had[@]} -eq 0 ] || { touch -c "${had[@]}"; keep "$DATA/said-dated-$sid" "$DAY"; } 2>/dev/null; }
+own_notes
+
 # Notes from 0.1.0 are left alone: chats started before an update keep running the old copy until they
 # restart, and removing its "already said" markers made them ask again (seen 2026-09-19).
 # A week-old session's notes are of no use to anyone. A copy passed over 10 minutes ago is checked again
 # (see ready). One find for all of it, as each program costs 50 to 200 ms in Git Bash.
-find "$DATA" -maxdepth 1 -type f '(' '(' -name 'after-*' -o -name 'said-*' -o -name 'pid-*' -o -name 'handover-*' -o -name 'person-*' -o -name 'before-*' -o -name 'news-*' -o -name 'servers-*' -o -name 'pc-*' -o -name 'named-*' ')' -mtime +7 -o -name 'handover-no-*' -mmin +10 ')' -delete 2>/dev/null
+find "$DATA" -maxdepth 1 -type f '(' '(' -name 'after-*' -o -name 'said-*' -o -name 'pid-*' -o -name 'handover-*' -o -name 'person-*' -o -name 'before-*' -o -name 'news-*' -o -name 'tmp.*' -o -name 'servers-*' -o -name 'pc-*' -o -name 'named-*' ')' -mtime +7 -o -name 'handover-no-*' -mmin +10 ')' -delete 2>/dev/null
 forget_stale
 forget_old_records
 
@@ -3447,6 +3601,7 @@ if [ ! -f "$FOLDER/answered" ]; then
       log "not listening: asked $AD, no answer"
     fi
     covered_here && worker_up
+    apart_line   # said once, at a chat's start or at the end of a reply: the chat that listened here is open already
     exit 0
   fi
   date -u +%Y-%m-%dT%H:%M:%SZ > "$FOLDER/answered"
@@ -3705,17 +3860,53 @@ fi
 
 # One watcher per chat: Stop runs after every reply.
 lock="$DATA/pid-$sid"
-if [ -f "$lock" ] && kill -0 "$(cat "$lock" 2>/dev/null)" 2>/dev/null; then exit 0; fi
+# Is the listener that left the lock still there? Its number goes to another program once it has ended (the app closed, the
+# computer restarted), most often to another chat's listener, and kill -0 alone took that one for it: the chat never
+# listened again, with no word and no log line (mission bugs, 2026-12-23). A live one runs this script, and beats at least
+# once a minute (heartbeat, below). So with the beat older than two, its number is believed only when a new beat comes
+# within the next turn, as on a computer that just woke up. This hook runs in the background: nobody waits for it.
+lock_alive() {
+  local pid='' a='' b n=0
+  IFS= read -r pid < "$lock" || :
+  kill -0 "$pid" 2>/dev/null || return 1
+  # Read as a_worker reads it; a command line that cannot be read counts as a listener's.
+  if [ -r "/proc/$pid/cmdline" ]; then { a=$(<"/proc/$pid/cmdline"); } 2>/dev/null
+  else a=$(ps -ww -p "$pid" -o args= 2>/dev/null); fi
+  case "$a" in ''|*listen.sh*) ;; *) return 1 ;; esac
+  while :; do
+    b=''
+    [ -f "$FOLDER/beat" ] && { IFS= read -r b < "$FOLDER/beat" || :; }
+    case "$b" in ''|*[!0-9]*) b=0 ;; esac
+    stamp
+    [ $(( NOW - b )) -le 120 ] && [ $(( b - NOW )) -le 120 ] && return 0
+    [ $n -lt "${AISLE_TURN_SECONDS:-90}" ] || break
+    sleep 5
+    n=$(( n + 5 ))
+  done
+  # On a full disk nobody can write a beat: there it is believed, or each reply would start one listener more.
+  { keep "$lock.$$" "$NOW"; } 2>/dev/null
+  b=''
+  [ -f "$lock.$$" ] && { IFS= read -r b < "$lock.$$" || :; }
+  rm -f "$lock.$$"
+  [ "$b" != "$NOW" ]
+}
+if [ -f "$lock" ] && lock_alive; then exit 0; fi
 echo $$ > "$lock"
 # The chat listening came back to (D187) hears so with its first look at the room, as a chat that took it does (TOOK).
 news_here && TOOK="$NEWS_HERE"
+# From here on this process is in the plugin's data folder, its answers too, so that curl gets each file by its name there
+# (see the top). A Mac's mktemp keeps its own folder: there a whole path is as good.
+cd "$DATA" || exit 0
+export TMPDIR="$DATA"
 F=$(mktemp)
+# With "./" before it: a bare name with a dot in it reads like a host's.
+case "$F" in "$DATA"/*) F="./${F#"$DATA"/}" ;; esac
 FR=''
 trap 'rm -f "$lock" "$F" ${FR:+"$FR"}' EXIT
 
 folder_token > /dev/null
 header_of "$FOLDER"
-HEADER_FILE="$FOLDER/header"
+HEADER_FILE="folders/${FOLDER##*/}/header"
 
 # Every folder that said yes listens (D47). A listener asks the room first whether it may, rather than
 # learning it from a refusal: 0.3.5 took that refusal for a lost credential and forgot the folder's yes
@@ -3821,8 +4012,9 @@ room_backfill() {
     # (f37b's review, 2026-11-01). The file is mktemp's own (f37c S4), made at the first folder asked, never a name
     # beside another file that anyone could make first; emptied, not removed, so the name stays this chat's.
     [ -n "$FR" ] || FR=$(mktemp) || return 0
+    case "$FR" in "$DATA"/*) FR="./${FR#"$DATA"/}" ;; esac
     : > "$FR"
-    code=$(curl -sS -m 5 -A "aisle-plugin/${VER:-0.0.0}" -o "$FR" -w '%{http_code}' -H "@$d/header" "${U%/watch}/presence" 2>/dev/null) || code=cut
+    code=$(curl -sS -m 5 -A "aisle-plugin/${VER:-0.0.0}" -o "$FR" -w '%{http_code}' -H "@folders/${d##*/}/header" "${U%/watch}/presence" 2>/dev/null) || code=cut
     [ "$code" = 200 ] && room_from "$FR" "$d" && n=$((n + 1))
   done
   [ -z "$FR" ] || rm -f "$FR"
@@ -4045,9 +4237,11 @@ wall_at() {
 # forms the driver's parseResetText reads: "...|1792425600" (seconds since 1970), an ISO time, "resets Oct 19, 7pm
 # (Asia/Jerusalem)", "resets 3:04pm (UTC)", "resets at 16:00 UTC". A time with no date is the first such time after the
 # error ($2), never after now, so a look after the reset still reads the reset it was; a dated one more than 2 days
-# before the error is next year's. No zone, or one zone_named does not know, is this computer's.
+# before the error is next year's, unless it names its year ("resets Jan 2, 2027, 7am"): the "20" of the year was read as
+# the hour, and the chat held until then (mission bugs, 2026-12-23). No zone, or one zone_named does not know, is this
+# computer's.
 reset_of() {
-  local s="$1" ref="$2" re nc=0 mon='' day='' ap zone='' m='' sign oh om y d
+  local s="$1" ref="$2" re nc=0 mon='' day='' year='' ap zone='' m='' sign oh om y d
   RESET='' WH='' WMI=0
   re='[|]([0-9]{10})([^0-9]|$)'
   if [[ $s =~ $re ]]; then RESET=$((10#${BASH_REMATCH[1]})); return 0; fi
@@ -4064,10 +4258,11 @@ reset_of() {
   fi
   shopt -q nocasematch && nc=1
   shopt -s nocasematch
-  re='resets?[[:space:]]+(at[[:space:]]+|on[[:space:]]+)?(([a-z]{3})[a-z]*[.]?[[:space:]]+([0-9]{1,2})(st|nd|rd|th)?,?[[:space:]]+(at[[:space:]]+)?)?([0-9]{1,2})(:([0-9]{2}))?[[:space:]]*(am|pm)?[[:space:]]*([(]([^)]+)[)]|(utc|gmt))?'
+  re='resets?[[:space:]]+(at[[:space:]]+|on[[:space:]]+)?(([a-z]{3})[a-z]*[.]?[[:space:]]+([0-9]{1,2})(st|nd|rd|th)?,?[[:space:]]+((20[2-9][0-9]),?[[:space:]]+)?(at[[:space:]]+)?)?([0-9]{1,2})(:([0-9]{2}))?[[:space:]]*(am|pm)?[[:space:]]*([(]([^)]+)[)]|(utc|gmt))?'
   if [[ $s =~ $re ]]; then
-    mon="${BASH_REMATCH[3]}" day="${BASH_REMATCH[4]}" WH=$((10#${BASH_REMATCH[7]})) WMI=$((10#${BASH_REMATCH[9]:-0}))
-    ap="${BASH_REMATCH[10]}" zone="${BASH_REMATCH[12]}${BASH_REMATCH[13]}"
+    mon="${BASH_REMATCH[3]}" day="${BASH_REMATCH[4]}" year="${BASH_REMATCH[7]}"
+    WH=$((10#${BASH_REMATCH[9]})) WMI=$((10#${BASH_REMATCH[11]:-0}))
+    ap="${BASH_REMATCH[12]}" zone="${BASH_REMATCH[14]}${BASH_REMATCH[15]}"
     case "$ap" in am|pm) [ "$WH" -eq 12 ] && WH=0 ;; esac
     case "$ap" in pm) WH=$((WH + 12)) ;; esac
     case "$mon" in
@@ -4081,8 +4276,10 @@ reset_of() {
   zone_at "$ref" || return 0
   OFF0=$OFF y=$ZY d=$ZD
   if [ -n "$mon" ]; then d=$((10#$day)); else m=$ZMO; fi
+  [ -z "$year" ] || y=$year
   wall_at "$y" "$m" "$d" || return 0
-  if [ -n "$mon" ]; then
+  if [ -n "$year" ]; then :
+  elif [ -n "$mon" ]; then
     if [ "$EP" -lt $(( ref - 2 * 86400 )) ]; then wall_at $((y + 1)) "$m" "$d" || return 0; fi
   elif [ "$EP" -le "$ref" ]; then
     wall_at "$y" "$m" $((d + 1)) || return 0
@@ -4316,11 +4513,14 @@ while true; do
     qs="?after=${after:-$RFIRST}"
     [ -n "$chat" ] && qs="$qs&chat=$chat"
   fi
+  [ "$SECONDS" -lt "$notes_due" ] || own_notes
   pcid=''
   [ -f "$pc_file" ] && { IFS= read -r pcid < "$pc_file" || :; }
   case "$pcid" in *[!0-9a-f]*) pcid='' ;; esac
   [ "${#pcid}" -eq 32 ] || pcid=''
   [ -n "$pcid" ] && qs="${qs:-?}${qs:+&}pc=$pcid"
+  # Emptied before each poll: an answer curl could not write is never the one before it.
+  : > "$F"
   # "aisle-rooms/1": this plugin hears several rooms (D121 step 2), so "listen here" for another room adds it rather
   # than moving the folder. In the User-Agent, beside the version, so a one-room poll's request is as before.
   code=$(curl -sS -m 40 -A "aisle-plugin/${VER:-0.0.0} aisle-rooms/1" -o "$F" -w '%{http_code}' -H "@$HEADER_FILE" "$U$qs" 2>/dev/null)
@@ -4336,6 +4536,21 @@ while true; do
       dropped) dropped_here ;;
       listener) sleep 2; continue ;;
       *) room_down; sleep 20; continue ;;
+    esac
+  fi
+  # A 200 that is not the room's own answer, whole: an empty one (curl says 200 too when its file could not be written, on a
+  # full disk), a page of a web filter or a proxy, an answer cut short. Read as an answer with no news it was asked again
+  # at once, several times a second for as long as it lasted, with no word to anyone, and a folder that listens to several
+  # rooms took it for an older server's and forgot all of them but one, for good (mission bugs, 2026-12-23). So it is an
+  # answer that did not come, as a 502 is. The room's are JSON: {"latest":N,...}, or {"rooms":[...]} for several, and
+  # whatever a later server writes behind the list is no cut.
+  if [ "$code" = "200" ]; then
+    slurp "$F"
+    case "$SL" in
+      '{"rooms":['*']}'|'{"rooms":['*'],"'*'}') ;;
+      *'"rooms":['*) code="200, cut short" ;;
+      '{'*'"latest":'[0-9]*'}') ;;
+      *) code="200, but not the room's answer" ;;
     esac
   fi
   if [ "$code" != "200" ]; then

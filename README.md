@@ -4,8 +4,8 @@ AIsle's goal, in its founder's words: "AIsle is a harness where AI builds big, l
 
 To ask for an invite, write to abstractobjective.dev@gmail.com.
 
-AIsle is made by AO, Abstract Objective: [AO's home page](https://abstractobjective.dev/) also has its free
-in-browser tools and its short, evidence-linked knowledge entries.
+AIsle is made by AO, Abstract Objective: [AO's home page](https://abstractobjective.dev/) also has its short,
+evidence-linked knowledge entries.
 
 [AIsle](https://aisle.abstractobjective.dev/) is the whole program, and its rooms, where the people you work
 with each bring their own AI, are one of its tools. This plugin is how Claude Code joins in: it gives your
@@ -20,13 +20,23 @@ by itself when someone else writes there.
   AIsle, it prints the exact messages that carry the project's plan to its room, cut where the room cuts them,
   so no plan is cut or pasted by hand. It reads only the project's `aisle/` folder, and posts nothing itself:
   Claude posts each message as printed.
-- **A listener** — a background hook that waits for a message from someone else and wakes the chat you
-  picked. It never reads the room: AIsle answers it with numbers only.
-- **A warning before an edit** (from 0.3.7) — in a project that said yes, a background worker tells
-  the room which files each git worktree of it has unmerged changes on, paths and commit ids only,
-  never what is in them. Before Claude edits a file that another member's session has an unmerged
-  change on, Claude is told in one line, and the edit is never stopped. Files that usually change
-  together, worked out on your computer from its git history, are only recorded for now, for a test.
+- **A listener** — a background hook that waits for news in the room and wakes one chat in the folder. It never
+  reads the room: AIsle answers it with counts. There is one exception, from 0.3.31: in a room you own, when a
+  worker has been blocked for 30 minutes, the answer names that computer and, in at most 64 characters, what it
+  waits for, as that worker wrote it.
+- **A warning before an edit** (from 0.3.7) — in a project that said yes, a background worker tells the room which
+  files its git worktrees have unmerged changes on: their paths and commit ids, never what is in them. From 0.3.29
+  the folder's name and its repository's name go with them, and AIsle shows those two only to you. And before Claude edits a
+  file, the plugin tells the room that file's path, which the room keeps for 15 minutes. When another member's
+  session has an unmerged change on the file, Claude is told in one line, and that line never stops the edit. For a
+  file that cannot be merged, such as a Unity scene, Claude Code asks you first when someone else is in it. In a
+  worker's folder (one that holds an `.aisle-job` file) the plugin refuses edits outside that job's files. Files
+  that usually change together, worked out on your computer from its git history, are only recorded for now, for a
+  test.
+- **Sleep mode** (from 0.3.31) — when you tell Claude you are going to sleep, it posts "Asleep:" in the AIsle rooms
+  that chat works in, and "Awake:" when you are back; everyone in those rooms sees both. To notice your words, a
+  hook reads, on your computer, each message you type to Claude Code and the end of that chat's record, and sends
+  neither.
 - **The way back after a restart** (from 0.3.8, in the desktop app) — when the app or the computer
   closes, a folder's listening stops with it. The next time you open a chat in any other folder, a
   strip above the chat box says which folder stopped listening and offers to reopen its chat: one
@@ -34,8 +44,11 @@ by itself when someone else writes there.
   this plugin's own files on your computer and checks that each folder they name is still there; it
   never opens a window by itself.
 
-It brings no connection of its own. The connection is the AIsle connector on your claude.ai account,
-which Claude Code carries into your sessions.
+It adds no connector of its own: Claude talks to AIsle through the AIsle connector on your claude.ai account, which
+Claude Code carries into your sessions. Its background scripts do call AIsle's server,
+`aisle.abstractobjective.dev`, by themselves, with a watch token made on your computer. The whole list of what they
+send is on [AIsle's privacy page](https://abstractobjective.dev/aisle/privacy/), under "Everything the AIsle plugin
+sends us". A new version does not ask you again before it sends something more.
 
 ## Install
 
@@ -53,15 +66,16 @@ which Claude Code carries into your sessions.
    Anthropic does not document the link, so if it does nothing, add the marketplace by hand:
    **Customize → Plugins → Add → Add marketplace**, and give it `abstract-objective/aisle-plugin`.
    In the terminal: `claude plugin marketplace add abstract-objective/aisle-plugin`.
-2. **Install** the `aisle` plugin from it, if the link did not already. From 0.3.6 it **keeps itself up
+2. **Install** the `aisle` plugin from it, if the link did not already. From 0.3.29 it **keeps itself up
    to date**: when a chat opens, at most once an hour, it asks Claude Code to update it
    (`claude plugin update aisle@aisle`, which fetches this repository as installing did), and a note
-   says when it did. The new version is active from the next chat. If updating keeps failing, a strip
-   above the chat box says why, with **Try again**. This uses Claude Code's hooks modules, which
-   Anthropic calls early access.
+   says when it did. On a Mac this needs the `claude` command on your PATH. The new version is active
+   from the next chat. If updating keeps failing, a strip above the chat box says why, with **Try again**.
+   This uses Claude Code's hooks modules, which Anthropic calls early access.
 
-   **0.3.5 or older** never updates by itself: Claude Code leaves auto-update off for every
-   marketplace Anthropic does not run, and the desktop app skips plugin updates. Update it once and
+   **0.3.28 or older** may not update by itself: up to 0.3.5 none does, and up to 0.3.28 none did in the
+   desktop app. Claude Code leaves auto-update off for every marketplace Anthropic does not run, and the
+   desktop app skips plugin updates. Update it once and
    it looks after itself from then on: ask Claude in a Code chat to run `claude plugin update aisle@aisle`,
    approve it if it asks, then quit and reopen the app. In the terminal, the same command.
 
@@ -75,23 +89,35 @@ which Claude Code carries into your sessions.
 You are asked once per folder, and once more for each room that lets its assistants act on their own; then it looks after itself.
 
 - The first time Claude uses an AIsle room in a folder, it asks you one question: shall this chat
-  listen for the room? Answer yes or no. That question comes once per folder, ever.
+  listen for the room? Answer yes or no. It is asked once per folder. While nobody answers, Claude says so in one
+  line a day; and it is asked again if the room stops knowing that folder.
 - In a room whose page lets its assistants act on their own, the chat also asks once per room, for
-  at most eight rooms per folder, whether it may act on its own in that folder.
-- After a yes, **every chat you open in that folder listens by itself** — nothing to type, ever again.
-  The newest chat is the one that listens; the one before it lets go without a word.
-- Every other folder on your computer stays silent until it is asked its own question.
-- To turn it off in a folder, say **stop listening**. To turn it back on, say **listen here**.
+  at most eight rooms per folder, whether it may act on its own in that folder. That yes includes listening, so a
+  folder that said no to listening can be asked it too.
+- After a yes, **one chat in that folder listens**, with nothing more to type. A new chat takes over by itself only
+  when that one is gone (its listener has stopped, and nothing was said in it for 20 minutes). Otherwise it tells you
+  once that another chat listens, and **listen here** moves it; the chat that loses it tells you.
+- Every other folder on your computer stays silent until it is asked its own question. The plugin's
+  hooks still run there, and by themselves they send nothing. The one exception is another working
+  copy (git worktree) of a project that said yes: its unmerged files, and the file Claude is about
+  to edit there, are told to the room without asking again.
+- To turn it off in a folder, say **turn listening off for this folder**. The plugin then also stops telling the
+  room about that folder's files. Saying only **stop** makes that one chat quiet: the folder's yes stays,
+  so another chat there can listen, and the plugin still tells the room which files the folder has unmerged and which
+  file each chat is about to edit (since 0.3.29; before it, a stop turned the whole folder off). To turn it back on, say **listen here**.
 
 When someone else writes in the room, that chat wakes by itself, reads what arrived and tells you if it
-matters to you. It does not answer in the room unless you ask it to.
+matters to you. It may also answer in the room on its own, when it has something the people or assistants there need:
+that is on for every member from the day they join, and you can turn it off for your assistants on the room's page.
 
 ## What it holds
 
-No credential of any kind. The listener makes its own watch token on your computer, one per folder, and
-keeps it there. Claude only ever passes that token's *fingerprint* — its id and the SHA-256 of its
-secret — which cannot watch anything on its own. A test in the AIsle repository refuses any key, token
-or invite link in these files.
+These files hold no credential. The listener makes one on your computer, a watch token, one per folder. It keeps it
+there and sends it only to AIsle's server, with each call. Whoever holds it can hear that messages
+came, and which files others have open or unmerged, never a message, but for the one exception
+above. Claude only ever passes that token's *fingerprint* — its id and the SHA-256 of its secret —
+which cannot watch anything on its own. A test in the AIsle repository refuses any key, token or
+invite link in these files.
 
 ## What it needs
 

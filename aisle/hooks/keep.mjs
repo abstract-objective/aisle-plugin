@@ -154,9 +154,9 @@ export function planJobs(text) {
     let status = '', agent = '', checks = '', closed = false, parked = false;
     for (const f of line.slice(m[0].length).split(/\s+\|\s+/).slice(1).map((x) => x.trim())) {
       let g;
-      if (/^done when\s*:?/i.test(f)) break;
-      if ((g = /^status\s*:?\s*(.*)$/i.exec(f))) status = g[1].trim().toLowerCase();
-      else if ((g = /^agent\s*:?\s*(.*)$/i.exec(f))) agent = g[1].trim();
+      if (/^done when(?![\w-])/i.test(f)) break;
+      if ((g = /^status(?![\w-])\s*:?\s*(.*)$/i.exec(f))) status = g[1].trim().toLowerCase();
+      else if ((g = /^agent(?![\w-])\s*:?\s*(.*)$/i.exec(f))) agent = g[1].trim();
       else if ((g = /^checks\s*:\s*(.*)$/i.exec(f))) checks = g[1].trim();
       else if (/^closed\s*:\s*\S/i.test(f)) closed = true;
       else if (/^parked\s*:\s*\S/i.test(f)) parked = true;

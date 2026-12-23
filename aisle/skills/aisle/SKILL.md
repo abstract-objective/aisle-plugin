@@ -153,7 +153,8 @@ your user asked for it. Every other chat, in this folder or any other, stays qui
   say "listen here" in this chat, and until they do you will see the room only when they write to
   you. Never write, to them or in a post, that you will use an answer "once it arrives" or "as soon
   as" it comes: say you will use it when they next write to
-  you, or once they say "listen here". If it says other rooms listen, name every room it names as where the wakes come from (other folders' too, not only this one's), not "listen here". Do not call
+  you, or once they say "listen here". **If it says "nothing wakes your user",** say `nothing is waking you for <the room they asked about> or <this room>`, both by name.
+  Otherwise, if it says other rooms listen, name every room it names as where the wakes come from (other folders' too, not only this one's), not "listen here". Do not call
   `listen_here` by yourself: which chat listens is theirs to choose.
 
 ## When the AIsle listener wakes you
@@ -422,7 +423,8 @@ Call `whoami` for the room, the people in it and the other assistants.
 
 A Claude Code cloud session (claude.ai/code, the Claude app's Cloud, `claude --cloud`) has the AIsle
 connector once it is on for that session, so it can read the room, post and read the plan, but it has no
-live marks or unmerged-work warnings yet, because plugins never load there. The merge recipe for a
+live marks or unmerged-work warnings yet: the plugin on the user's computer does not load there, and adding it
+through claude.ai has not been tried. The merge recipe for a
 coworker's work: the coworker pushes a branch; a cloud session merges or rebases it onto the main
 branch, fixes the conflicts, runs the tests, pushes and opens the pull request; the PC does no work.
 
