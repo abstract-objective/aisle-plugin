@@ -57,7 +57,12 @@ export const LINE_FORM = /^(Slots|Claim|Running|Done|Stalled): [A-Za-z0-9][A-Za-
  * starts, which nobody sees at night on its screen. Those sentences word for word, open only at a setting's name, a file, a
  * provider and a time: any program that may write in the clone's .git could put a line of its own there, for this chat to read.
  */
-export const PAYS_FORM = new RegExp(`^Foreman [A-Za-z0-9][A-Za-z0-9._-]{0,31}: (?:${ROOM_SAYS.join('|')})$`);
+export const PAYS_FORM = new RegExp(`^Foreman [A-Za-z0-9][A-Za-z0-9._-]{0,31}: (?:${ROOM_SAYS.join('|')}|its screen says who pays for its workers)$`);
+/**
+ * Another sentence of a foreman gives way to a fixed one, with nothing of its own in it: the foreman runs from the clone and this file
+ * from the installed plugin, so one of them can be of another version, and the room would hear nothing.
+ */
+const paysWords = (text) => (PAYS_FORM.test(text) ? text : text.replace(/^(Foreman [A-Za-z0-9][A-Za-z0-9._-]{0,31}: )[^]*$/, '$1its screen says who pays for its workers'));
 /** It is offered this long, and one that names a time only until then: the foreman asks again before each job. */
 export const PAYS_POST_HOURS = 12;
 const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
@@ -192,7 +197,8 @@ export function sameRoom(listener, room) {
 
 // ---- 2. The outbox and its marks ---------------------------------------------------------------------------------------
 
-/** The foreman's outbox ({ at, text } a line) → [{ n, at, text }], n its line number; a line still being written is skipped. */
+/** The foreman's outbox ({ at, text } a line) → [{ n, at, text }], n its line number, text as a chat may post it (paysWords); a line still
+ * being written is skipped. */
 export function outboxEntries(file) {
   let text = '';
   try { text = readFileSync(file, 'utf8'); } catch { return []; }
@@ -202,7 +208,7 @@ export function outboxEntries(file) {
     let j;
     try { j = JSON.parse(l); } catch { return; }
     const at = Date.parse(j?.at);
-    if (typeof j?.text === 'string' && Number.isFinite(at)) out.push({ n: i + 1, at, text: j.text });
+    if (typeof j?.text === 'string' && Number.isFinite(at)) out.push({ n: i + 1, at, text: paysWords(j.text) });
   });
   return out;
 }

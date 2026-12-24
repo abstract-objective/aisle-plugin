@@ -3,8 +3,8 @@
 # tells them apart by the event name in the hook's input:
 #
 #   PreToolUse, listen_here    fills in this folder's listener fingerprint, so Claude never handles it;
-#                              "stop" instead makes this chat quiet, and "off" turns listening off for this
-#                              folder (D187), neither reaching the room
+#                              "stop" instead makes this chat quiet, which the room never hears, and "off" turns
+#                              listening off for this folder (D187), which the server is told behind it (off_tell)
 #   PreToolUse, whoami, read_chat, read_plan, estimate
 #                              lets these four reads run with no prompt (D161), only on a server the hooks
 #                              module named AIsle's (servers-<session>); once that file is there, listen_here
@@ -67,11 +67,14 @@ TAB="${IFS:1:1}"
 NL="${IFS:2:1}"
 q='"'
 
-# Every curl in this script is given each file it opens by a name inside the folder it runs in, never by its whole path, and
-# text a person wrote goes to it on stdin: on Windows curl.exe takes its arguments in the PC's old code page, where a letter
-# that page lacks becomes a question mark. In a user folder named in Cyrillic letters on an English Windows it could open
-# neither its header nor its answer, so no chat there ever listened, and a file named so was told to the room as question
-# marks (mission bugs, 2026-12-23).
+# Bash opens the files for curl: the credential goes to it on stdin ("-H @-"), the room's answer comes from its stdout with
+# the status behind it (answer_of), and text a person wrote goes to it on stdin. On Windows curl.exe takes its arguments in
+# the PC's old code page, where a letter that page lacks becomes a question mark: in a user folder named in Cyrillic letters
+# on an English Windows it could open neither its header nor its answer, so no chat there ever listened, and a file named so
+# was told to the room as question marks (mission bugs, 2026-12-23).
+# And no curl stands in the plugin's data folder, as 0.3.42's listener did: Windows deletes no folder that a program stands
+# in, so a person who took the plugin off while a chat listened kept the credential, and the chat went on listening. The two
+# calls that take two things, of which one fits on stdin, stand in the folder above it (above_data).
 
 umask 077
 # The presence worker is this script again, started with the clone it serves and nothing on stdin.
@@ -478,10 +481,11 @@ noted_is() {
 }
 whole_name() { place_of "$1"; printf 'whole:%s' "$PLACE" | LC_ALL=C tr 'A-Z' 'a-z' | sha | cut -c1-16; }
 # Where the version before took a folder for another one whose yes stands, that yes no longer counts in it. A chat that starts
-# there says so, once: its first hook leaves "$DATA/apart-<its new name>", which is emptied here.
+# there says so, once: its first hook leaves "$DATA/apart-<its new name>", which is emptied here. One that cannot be emptied
+# (a read-only file) is not said at all, or every reply there would wake its chat with it again.
 apart_line() {
   [ -s "$DATA/apart-${FOLDER##*/}" ] || return 0
-  : > "$DATA/apart-${FOLDER##*/}"
+  : 2>/dev/null > "$DATA/apart-${FOLDER##*/}" || return 0
   echo 'AIsle: until this version the plugin took this folder and another one on this computer for the same, so the yes to listen said there counted here too. It no longer does: chats in this folder listen to no room now. Tell your user in one line, and that they can say "listen here" if this folder should.' >&2
   woke_mark; exit 2
 }
@@ -612,6 +616,27 @@ header_of() {
     log "took the listener token of folder ${1##*/} from its header: its own file was damaged"
   else put "$1/header" "Authorization: Bearer $TK"
   fi
+}
+
+# What curl printed ($1), taken apart into ROOM_ANSWER, the room's answer without the newlines it ends with, and ROOM_CODE,
+# its status: the listener's calls ask for both in one, the status last, behind a "|". 000 when the room gave no answer, as
+# curl says it. Both empty when curl never ran, or was stopped before it got there. No "%{stderr}", which would keep the
+# two apart: curl has it from 7.63 on, and Windows 10 came with 7.55.
+answer_of() {
+  ROOM_CODE='' ROOM_ANSWER=''
+  case "$1" in *"|"[0-9][0-9][0-9]) ;; *) return 0 ;; esac
+  ROOM_CODE="${1##*"|"}"
+  ROOM_ANSWER="${1%"|"*}"
+  while [ "${ROOM_ANSWER%"$NL"}" != "$ROOM_ANSWER" ]; do ROOM_ANSWER="${ROOM_ANSWER%"$NL"}"; done
+}
+
+# Where curl stands when it opens a file of the plugin's itself: the folder above the data folder, into ABOVE_DATA, and the
+# data folder's own name there, into DATA_NAME. That name is plain letters, as Claude Code makes it of the plugin's; where it
+# is not (a data folder somebody named by hand), curl stands in the data folder itself for those few seconds.
+above_data() {
+  ABOVE_DATA="$DATA/.."
+  DATA_NAME="${DATA##*[!A-Za-z0-9._-]}"
+  { [ -n "$DATA_NAME" ] && [ "$ABOVE_DATA/$DATA_NAME" -ef "$DATA" ]; } || { ABOVE_DATA="$DATA"; DATA_NAME=.; }
 }
 
 # The list the edit hook reads first (see yes_key): every folder here that said yes and did not say
@@ -1107,7 +1132,7 @@ stop_unsaid() {
 # review's correctness claim 1). First, as clone_of below sets the clone clone_unyes works on.
 stop_here() {
   mkdir -p "$FOLDER" || return 1
-  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-* "$FOLDER/aisle-acts" "$FOLDER/aisle-acts-asked"
+  rm -f "$FOLDER/helper" "$FOLDER/answered" "$FOLDER/role" "$FOLDER/room" "$FOLDER/rooms" "$FOLDER/account" "$FOLDER"/stop-said-* "$FOLDER/aisle-acts" "$FOLDER/aisle-acts-asked" "$FOLDER/off-told"
   : > "$FOLDER/stopped"
   chat_folder && mkdir -p "$FO" && : > "$FO/stopped"
   if clone_of "$dir"; then
@@ -1117,6 +1142,50 @@ stop_here() {
     stop_unheard
   fi
   yes_index
+}
+# An "off" reaches the server too: DELETE /watch (D122) takes the folder off its person's connection there, with its name, its
+# repository's name, its computer and the lists of unmerged files it told. Up to 0.3.43 nothing called it, so all that stayed
+# until the assistant was disconnected or the room left. Nobody waits for it: it goes in the background, and each chat start
+# or reply in the folder says it again until the server has said yes. "$FOLDER/off-told" holds how far that is: "told", the
+# server has forgotten the folder, or never knew it; "asking <time>", a try is on its way until then; "held <time>", somebody
+# is saying "listen here" again, and no late off may take that yes away. With no such note the server is still to be told,
+# and so it is of a folder that an older version turned off.
+off_state() {
+  local w='' t=''
+  OFF_STATE=''
+  [ -f "$FOLDER/off-told" ] && { IFS=' ' read -r w t < "$FOLDER/off-told" || :; }
+  # "told" is about the off it was written after: an older copy that said yes and off again knows no such note.
+  [ "$w" = told ] && [ ! "$FOLDER/stopped" -nt "$FOLDER/off-told" ] && { OFF_STATE=told; return 0; }
+  case "$t" in ''|*[!0-9]*) return 0 ;; esac
+  stamp
+  [ "$t" -gt "$NOW" ] && [ $(( t - NOW )) -le 60 ] && OFF_STATE="$w"
+  return 0
+}
+off_tell() {
+  local u='' code
+  { [ -f "$FOLDER/stopped" ] && [ ! -f "$FOLDER/answered" ] && [ -s "$FOLDER/token" ]; } || return 0
+  off_state
+  [ -z "$OFF_STATE" ] || return 0
+  # The folder's credential goes only to the address it listened on (#986).
+  [ -f "$FOLDER/url" ] && { IFS= read -r u < "$FOLDER/url" || :; }
+  [ "${u:-$UDEF}" = "$U" ] || return 0
+  header_of "$FOLDER"
+  stamp
+  put "$FOLDER/off-told" "asking $(( NOW + ${AISLE_OFF_SECONDS:-5} + 5 ))" || return 0
+  code=$(cd / && curl -sS -m "${AISLE_OFF_SECONDS:-5}" -A "aisle-plugin/${VER:-0.0.0}" -o /dev/null -w '%{http_code}' -X DELETE -H @- "$U" 2>/dev/null < "$FOLDER/header")
+  case "$code" in
+    200|401) put "$FOLDER/off-told" told; log "off: the server has forgotten this folder ($dir)" ;;
+    *) rm -f "$FOLDER/off-told"; log "off: the server could not be told (HTTP ${code:-none}); it is told at the next chat start or reply in $dir" ;;
+  esac
+}
+# "listen here" again in a folder that is off: a try still on its way goes through first (its curl ends within 5 seconds), and
+# then none starts for a minute. By then the yes is said and the notes of the off are gone, or it was refused.
+off_over() {
+  local n=0
+  [ -f "$FOLDER/stopped" ] || return 0
+  off_state
+  while [ "$OFF_STATE" = asking ] && [ $n -lt 7 ]; do sleep 1; n=$((n + 1)); off_state; done
+  [ "$OFF_STATE" = told ] || { stamp; put "$FOLDER/off-told" "held $(( NOW + 60 ))"; }
 }
 # D187 (job f38): a chat's stop makes that chat quiet, and only it. Ofir, 2026-11-05 20:45Z: ""stop" should remove only
 # the calling chat, not deafen the folder. This mistake happened twice today": a side chat that had taken listening was
@@ -1184,7 +1253,7 @@ give_up() {
   { [ -n "$k" ] && [ -s "$DATA/folders/$k/header" ] && [ -s "$d/repo" ]; } || return 0
   read -r repo < "$d/repo"
   [ -n "$repo" ] || return 0
-  ( cd "$DATA/folders/$k" && { nohup curl -sS -m 10 -A "aisle-plugin/${VER:-0.0.0}" -o /dev/null -H @header -H 'Content-Type: text/tab-separated-values' --data-binary "aisle-presence${TAB}1${NL}repo${TAB}${repo}${NL}" "${U%/watch}/presence" </dev/null >/dev/null 2>&1 & } )
+  ( cd / && { nohup curl -sS -m 10 -A "aisle-plugin/${VER:-0.0.0}" -o /dev/null -H @- -H 'Content-Type: text/tab-separated-values' --data-binary "aisle-presence${TAB}1${NL}repo${TAB}${repo}${NL}" "${U%/watch}/presence" < "$DATA/folders/$k/header" >/dev/null 2>&1 & } )
 }
 
 # Is version $1 older than $2? Dotted numbers, part by part, by bash alone; a missing part is 0.
@@ -1737,7 +1806,9 @@ report() {
     fi
   done
   [ -f "$c/etag" ] && read -r etag < "$c/etag"
-  code=$(cd "$TMP" && curl -sS -m 20 -A "aisle-plugin/${VER:-0.0.0}" -o answer -w '%{http_code}' -H @- -H 'Content-Type: text/tab-separated-values' -H "If-None-Match: ${etag:--}" --data-binary @report "${U%/watch}/presence" 2>/dev/null < "$DATA/folders/$yes/header")
+  above_data
+  local ours="$DATA_NAME/clones/${c##*/}/tmp"
+  code=$(cd "$ABOVE_DATA" && curl -sS -m 20 -A "aisle-plugin/${VER:-0.0.0}" -o "./$ours/answer" -w '%{http_code}' -H @- -H 'Content-Type: text/tab-separated-values' -H "If-None-Match: ${etag:--}" --data-binary "@$ours/report" "${U%/watch}/presence" 2>/dev/null < "$DATA/folders/$yes/header")
   case "$code" in
     200|304)
       # The token the room now holds this clone's lists under, kept in the clone's notes too (sentwith).
@@ -1796,6 +1867,11 @@ report() {
       else log "presence: the room refused this clone's report (HTTP $code); sent again in an hour"; fi
       ;;
     401)
+      # Or the clone's yes left that folder while this report was on its way: an "off" there, which the server has heard
+      # already (off_tell). The next pass goes by the yes there is now, another folder's, or ends where there is none.
+      local still=''
+      [ -f "$c/yes" ] && read -r still < "$c/yes"
+      [ "$still" = "$yes" ] || return 0
       # The room does not know that folder's token any more. The folder's own listener finds out and
       # says so; until it is said yes again there, the clone is not given back to it.
       log "presence: the room refused the token this clone reports with"
@@ -2747,7 +2823,8 @@ case "$tool" in
     NOTE=''
     [ -n "$CLONE" ] && presence_note
     header_of "$TOK"
-    HEADER_FILE=header
+    HEADER_FILE="folders/${TOK##*/}/header"
+    above_data
     body="{${q}repo${q}:${q}$repo${q},${q}path${q}:${q}$rel${q},${q}session${q}:${q}$sid${q}}"
     # A room that gave no answer at all is not asked again for a minute, or every edit would wait the full
     # 2 s on it while it is down. An answer of any kind, an error too, rests nothing. By bash alone.
@@ -2757,7 +2834,7 @@ case "$tool" in
     [ -f "$DATA/marks-rest" ] && IFS="$TAB" read -r rested base < "$DATA/marks-rest"
     case "$rested" in ''|*[!0-9]*) rested=0 ;; esac
     if [ "$base" != "${U%/watch}" ] || [ $(( NOW - rested )) -ge 60 ] || [ "$NOW" -lt "$rested" ]; then
-      if ! reply=$(cd "$TOK" && curl -sS -m 2 -A "aisle-plugin/${VER:-0.0.0}" -H "@$HEADER_FILE" -H 'Content-Type: application/json' --data-binary @- "${U%/watch}/marks" 2>/dev/null <<< "$body"); then
+      if ! reply=$(cd "$ABOVE_DATA" && curl -sS -m 2 -A "aisle-plugin/${VER:-0.0.0}" -H "@$DATA_NAME/$HEADER_FILE" -H 'Content-Type: application/json' --data-binary @- "${U%/watch}/marks" 2>/dev/null <<< "$body"); then
         keep "$DATA/marks-rest" "$NOW$TAB${U%/watch}"
         log "live marks: the room did not answer, so the next minute's edits do not ask it"
       fi
@@ -2875,14 +2952,16 @@ if [ "$event" = "PreToolUse" ]; then
     while [ $k -lt "$ROOMN" ]; do names="$names${names:+, }'${RTS[k]}'"; k=$((k + 1)); done
     stop_here || exit 0
     log "listening turned off for $dir"
+    # The server hears of it behind this hook, which waits for no answer; a chat start or a reply here says it again.
+    ( { trap '' HUP; off_tell; } < /dev/null > /dev/null 2>&1 & )
     # Not "the room did not need to be contacted", as it said from D28 on: since presence (0.3.7) a stop in a
     # clone that told the room what it has unmerged reaches the room, by the worker's next pass or at once in
     # the background (stop_unheard, clone_unyes), and the person was told nothing was sent (the 0.3.26
     # review's promise:3).
     if [ "$ROOMN" -ge 2 ]; then
-      reason="Done, and not an error: the AIsle plugin turned listening off for this folder on this computer, for every room it listened to ($names), so no chat here will be woken for any of them, and this worktree no longer tells the room which files it has unmerged. If it had told the room, the plugin now tells the room to forget it, by itself, in the background; nothing else is needed. Tell your user in one line, naming each room. To turn one room off only, call listen_here with the fingerprint off and that room."
+      reason="Done, and not an error: the AIsle plugin turned listening off for this folder on this computer, for every room it listened to ($names), so no chat here will be woken for any of them, and this worktree no longer tells the room which files it has unmerged. If it had told the room, the plugin now tells the room to forget it, and AIsle's server to forget this folder, by itself, in the background; if the server cannot be reached now, it is told at the next chat start or reply here. Nothing else is needed. Tell your user in one line, naming each room. To turn one room off only, call listen_here with the fingerprint off and that room."
     else
-      reason="Done, and not an error: the AIsle plugin turned listening off for this folder on this computer, whatever room was named, so no chat here will be woken for any room, and this worktree no longer tells the room which files it has unmerged. If it had told the room, the plugin now tells the room to forget it, by itself, in the background; nothing else is needed. Tell your user in one line."
+      reason="Done, and not an error: the AIsle plugin turned listening off for this folder on this computer, whatever room was named, so no chat here will be woken for any room, and this worktree no longer tells the room which files it has unmerged. If it had told the room, the plugin now tells the room to forget it, and AIsle's server to forget this folder, by itself, in the background; if the server cannot be reached now, it is told at the next chat start or reply here. Nothing else is needed. Tell your user in one line."
     fi
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}' "$reason"
     exit 0
@@ -2902,6 +2981,8 @@ if [ "$event" = "PreToolUse" ]; then
   [[ $input =~ $re ]] && named=',"computer":"'"${BASH_REMATCH[1]}"'"'
   re='"chat" *: *"([0-9a-f]{32})"'
   [[ $input =~ $re ]] && named="$named"',"chat":"'"${BASH_REMATCH[1]}"'"'
+  # An off here that the server is just being told of goes first, or it would take this yes away.
+  off_over
   # d14: where another chat here listens, the room and AIsle account that hold the folder, from this computer's own
   # notes, and the one step for a chat of another account, whose call the room refuses naming no one (finding 9).
   ctx=''
@@ -2953,7 +3034,7 @@ presence_check() {
     printf 'unmerged files: not told to the room (no folder of this clone said yes)'
     return
   fi
-  if [ -f "$f/stopped" ]; then printf 'unmerged files: this worktree is left out (it said stop)'; return; fi
+  if [ -f "$f/stopped" ]; then printf 'unmerged files: this worktree is left out (listening is off for this folder)'; return; fi
   [ -f "$CLONE/covered" ] && n=$(grep -c '' "$CLONE/covered")
   [ -f "$CLONE/role" ] && read -r role < "$CLONE/role"
   [ -f "$CLONE/mode" ] && IFS="$TAB" read -r mode salt < "$CLONE/mode"
@@ -2965,9 +3046,9 @@ presence_check() {
     [ "$quiet" -gt 0 ] && by=", $quiet of them unchanged for $STALE_DAYS days or more and told by their commits alone"
     [ "$stale" -gt 0 ] && left="$stale unchanged for $STALE_DAYS days or more with no commit to merge"
     [ "$over" -gt 0 ] && left="${left:+$left, }$over past the 32 the room keeps"
-    printf 'unmerged files: told to the room for %s of %s worktree(s) of this clone%s%s, their paths and commit ids with the folder and repository names, never what is in them ✓ · ' "$sent" "$all" "$by" "${left:+ (left out: $left)}"
+    printf 'unmerged files: told to the room for %s of %s worktree(s) of this clone%s%s, their paths and commit ids, never what is in them; AIsle also gets the folder and repository names, which it shows only to you ✓ · ' "$sent" "$all" "$by" "${left:+ (left out: $left)}"
   else
-    printf 'unmerged files: told to the room for %s worktree(s) of this clone, their paths and commit ids with the folder and repository names, never what is in them ✓ · ' "$n"
+    printf 'unmerged files: told to the room for %s worktree(s) of this clone, their paths and commit ids, never what is in them; AIsle also gets the folder and repository names, which it shows only to you ✓ · ' "$n"
   fi
   if [ "$mode" = test ]; then printf 'a file that usually changes with one another session has unmerged: the room is testing these warnings, so half are shown'
   else printf 'a file that usually changes with one another session has unmerged: not shown yet, only recorded on this computer for a test'; fi
@@ -3378,7 +3459,7 @@ acts_ask() {
   done
   mkdir -p "$FOLDER" && put "$FOLDER/aisle-acts-asked" "$out$ACTS_RID" || return 1
   log "asked once whether to act on its own here for room $ACTS_RID"
-  local shares=' A yes also has this chat listen for the room, which tells the room which files this clone has unmerged changes on and the commits that made them, never what is in them.'
+  local shares=' A yes also has this chat listen for the room, for every working copy (git worktree) of this project on this computer: the room is told which files each has unmerged changes on, the commits that made them and the file Claude is about to edit, never what is in them.'
   if [ "$1" = listen ]; then
     ACTS_Q="AIsle plugin ✓ (version ${VER:-unknown}) on this computer. Your user turned on 'Your assistants may do the recommended next step here without asking me' for room $ACTS_RID on its page, and this folder has never said whether you may act on your own here (D118). Ask your user now, one question and nothing else, in your app's question box (in Claude Code, AskUserQuestion, with the header exactly 'AIsle acts'): may you act on your own in this folder for room $ACTS_RID (the question's text names that id as it is: a yes counts only for the room its question names), and listen here for it? Options, exactly: 'Yes, act here (Recommended)', because you then do the recommended next step from their own plan, each told in one line with how to undo it, and ask only at their walls; 'Only listen here'; and 'No'.$shares On 'Yes, act here' or 'Only listen here', call listen_here with the fingerprint here and room $ACTS_RID. On 'No', call listen_here with the fingerprint stop, and say nothing more about it: this is asked once in this folder."
   else
@@ -3503,7 +3584,7 @@ if [ "$event" = "PostToolUse" ]; then
     mkdir -p "$FOLDER" || exit 0
     rm -f "$DATA/after-$sid"
     if rooms_keep '' ''; then log "one room of this folder turned off; it still listens to $AN"; exit 0; fi
-    if [[ $input == *'It listens to no room now.'* ]]; then stop_here || exit 0; log "listening turned off for $dir"; fi
+    if [[ $input == *'It listens to no room now.'* ]]; then stop_here || exit 0; put "$FOLDER/off-told" told; log "listening turned off for $dir"; fi
     exit 0
   fi
   # Only a call the room accepted picks this chat.
@@ -3525,7 +3606,7 @@ if [ "$event" = "PostToolUse" ]; then
   rm -f "$FOLDER/quiet-$sid"
   # This folder has said yes once. Every later chat here starts listening without asking again.
   date -u +%Y-%m-%dT%H:%M:%SZ > "$FOLDER/answered"
-  rm -f "$FOLDER/stopped" "$FOLDER/role" "$FOLDER/refused"
+  rm -f "$FOLDER/stopped" "$FOLDER/off-told" "$FOLDER/role" "$FOLDER/refused"
   # And the worktree a desktop app's chat is in, which its stop stopped too (stop_here).
   chat_folder && rm -f "$FO/stopped"
   told=''
@@ -3540,7 +3621,7 @@ if [ "$event" = "PostToolUse" ]; then
     # A yes looks at the clone again at once, though its worker found it gone, or rested it, today.
     rm -f "$CLONE/gone" "$CLONE/rest"
     worker_up
-    told=' Every worktree of this clone now also tells the room which files it has unmerged changes on and the commits that made them, never what is in them.'
+    told=' Every worktree of this clone now also tells the room which files it has unmerged changes on and the commits that made them, never what is in them. Before Claude edits a file there, the room is told its path too.'
   fi
   yes_add "$dir"
   # The room the answer names, kept for the wake (D121 step 1); none when it names none, so a wake never names
@@ -3585,7 +3666,8 @@ own_notes
 # Notes from 0.1.0 are left alone: chats started before an update keep running the old copy until they
 # restart, and removing its "already said" markers made them ask again (seen 2026-09-19).
 # A week-old session's notes are of no use to anyone. A copy passed over 10 minutes ago is checked again
-# (see ready). One find for all of it, as each program costs 50 to 200 ms in Git Bash.
+# (see ready). One find for all of it, as each program costs 50 to 200 ms in Git Bash. "tmp.*" is what a listener of 0.3.42
+# kept of the room's answers, left there when it was killed.
 find "$DATA" -maxdepth 1 -type f '(' '(' -name 'after-*' -o -name 'said-*' -o -name 'pid-*' -o -name 'handover-*' -o -name 'person-*' -o -name 'before-*' -o -name 'news-*' -o -name 'tmp.*' -o -name 'servers-*' -o -name 'pc-*' -o -name 'named-*' ')' -mtime +7 -o -name 'handover-no-*' -mmin +10 ')' -delete 2>/dev/null
 forget_stale
 forget_old_records
@@ -3601,6 +3683,7 @@ if [ ! -f "$FOLDER/answered" ]; then
       log "not listening: asked $AD, no answer"
     fi
     covered_here && worker_up
+    off_tell     # an off the server has not heard of yet, this version's or an older one's
     apart_line   # said once, at a chat's start or at the end of a reply: the chat that listened here is open already
     exit 0
   fi
@@ -3894,32 +3977,32 @@ if [ -f "$lock" ] && lock_alive; then exit 0; fi
 echo $$ > "$lock"
 # The chat listening came back to (D187) hears so with its first look at the room, as a chat that took it does (TOOK).
 news_here && TOOK="$NEWS_HERE"
-# From here on this process is in the plugin's data folder, its answers too, so that curl gets each file by its name there
-# (see the top). A Mac's mktemp keeps its own folder: there a whole path is as good.
-cd "$DATA" || exit 0
-export TMPDIR="$DATA"
-F=$(mktemp)
-# With "./" before it: a bare name with a dot in it reads like a host's.
-case "$F" in "$DATA"/*) F="./${F#"$DATA"/}" ;; esac
-FR=''
-trap 'rm -f "$lock" "$F" ${FR:+"$FR"}' EXIT
+# From here on this process stands in no folder of its person's, nor in the plugin's own (see the top): curl waits for the
+# room where its shell stands, 40 seconds at a time. And the room's answers stay in memory: 0.3.42 kept each in a file, which
+# a full disk cut short and a killed listener left behind.
+cd /
+trap 'rm -f "$lock"' EXIT
 
 folder_token > /dev/null
 header_of "$FOLDER"
-HEADER_FILE="folders/${FOLDER##*/}/header"
 
 # Every folder that said yes listens (D47). A listener asks the room first whether it may, rather than
 # learning it from a refusal: 0.3.5 took that refusal for a lost credential and forgot the folder's yes
 # (D46). Says listener, reporter (the room listens through another folder, and this one only reports),
 # refused (the room does not know this folder's token), old (a room from before 0.3.7), or nothing
-# when the room is out of reach.
+# when the room is out of reach: in ROOM_ROLE, by bash alone, and the answer itself stays in ROOM_ANSWER (room_from).
 role_of() {
-  local code
-  code=$(curl -sS -m 10 -A "aisle-plugin/${VER:-0.0.0}" -o "$F" -w '%{http_code}' -H "@$HEADER_FILE" "${U%/watch}/presence" 2>/dev/null)
-  case "$code" in
-    200) grep "^role$TAB" "$F" | head -n 1 | cut -f2 | tr -cd 'a-z' ;;
-    401) printf refused ;;
-    404) printf old ;;
+  local r
+  ROOM_ROLE=''
+  { CURL_SAID=$(curl -sS -m 10 -A "aisle-plugin/${VER:-0.0.0}" -w '|%{http_code}' -H @- "${U%/watch}/presence" 2>/dev/null < "$FOLDER/header"); } 2>/dev/null
+  answer_of "$CURL_SAID"
+  case "$ROOM_CODE" in
+    200)
+      r="$NL$ROOM_ANSWER"
+      case "$r" in *"${NL}role$TAB"*) r="${r#*"${NL}role$TAB"}"; r="${r%%"$NL"*}"; r="${r%%"$TAB"*}"; ROOM_ROLE="${r//[!a-z]/}" ;; esac
+      ;;
+    401) ROOM_ROLE=refused ;;
+    404) ROOM_ROLE=old ;;
   esac
 }
 reporter() {
@@ -3959,7 +4042,8 @@ dropped_here() {
 heartbeat() { echo "${EPOCHSECONDS:-$(date +%s)}" 2>/dev/null > "$FOLDER/beat"; }
 heartbeat
 
-said_role=$(role_of)
+role_of
+said_role="$ROOM_ROLE" role_answer="$ROOM_ANSWER"
 case "$said_role" in
   reporter) reporter ;;
   refused) lost ;;
@@ -3979,17 +4063,16 @@ esac
 #   start: a room file written under a running loop reads as a move to another room, and that loop drops its poll's
 #   answer, a worker's ask with it (f37b's review, F1). A folder the room refuses, or names no room for, is left as
 #   it is: its own loop handles a refusal.
+# room_from keeps the room that the answer $1 names for the folder $2.
 room_from() {
-  local all id=''
-  slurp "$1"
-  all="$NL$SL$NL"
+  local all="$NL$1$NL" id=''
   case "$all" in *"${NL}room$TAB"*) id="${all#*"${NL}room$TAB"}"; id="${id%%"$NL"*}" ;; esac
   [[ $id =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
   [ ! -f "$2/room" ] || return 1
   put "$2/room" "$id$TAB"
 }
 room_backfill() {
-  local f d b u code n=0 now="${EPOCHSECONDS:-$(date +%s)}"
+  local f d b u n=0 now="${EPOCHSECONDS:-$(date +%s)}"
   for f in "$DATA"/folders/*/answered; do
     [ -f "$f" ] || continue
     d="${f%/answered}"
@@ -4007,23 +4090,18 @@ room_backfill() {
     [ -f "$d/beat" ] && { IFS= read -r b < "$d/beat" || :; }
     case "$b" in ''|*[!0-9]*) ;; *) [ $(( now - b )) -le 120 ] && continue ;; esac
     header_of "$d"
-    # A fresh file for each folder, and an answer curl did not finish is no answer: a 200 cut before its body would
-    # otherwise leave the answer of the folder asked before in the file, and give this folder that folder's room
-    # (f37b's review, 2026-11-01). The file is mktemp's own (f37c S4), made at the first folder asked, never a name
-    # beside another file that anyone could make first; emptied, not removed, so the name stays this chat's.
-    [ -n "$FR" ] || FR=$(mktemp) || return 0
-    case "$FR" in "$DATA"/*) FR="./${FR#"$DATA"/}" ;; esac
-    : > "$FR"
-    code=$(curl -sS -m 5 -A "aisle-plugin/${VER:-0.0.0}" -o "$FR" -w '%{http_code}' -H "@folders/${d##*/}/header" "${U%/watch}/presence" 2>/dev/null) || code=cut
-    [ "$code" = 200 ] && room_from "$FR" "$d" && n=$((n + 1))
+    # An answer curl did not finish is no answer. Each folder's is its own, in memory: in the file they once shared, a 200
+    # cut before its body left the answer of the folder asked before, and gave this folder that folder's room (f37b's
+    # review, 2026-11-01).
+    { CURL_SAID=$(curl -sS -m 5 -A "aisle-plugin/${VER:-0.0.0}" -w '|%{http_code}' -H @- "${U%/watch}/presence" 2>/dev/null < "$d/header"); } 2>/dev/null || CURL_SAID=''
+    answer_of "$CURL_SAID"
+    [ "$ROOM_CODE" = 200 ] && room_from "$ROOM_ANSWER" "$d" && n=$((n + 1))
   done
-  [ -z "$FR" ] || rm -f "$FR"
-  FR=''
   [ $n -eq 0 ] || log "kept the room of $n folder(s) that said yes before the plugin kept it"
   return 0
 }
 if [ "$said_role" = listener ]; then
-  room_from "$F" "$FOLDER" && log "kept the room role_of named for $dir"
+  room_from "$role_answer" "$FOLDER" && log "kept the room role_of named for $dir"
   # And the room address this folder listens on, now that the room answered it as a listener there (f37c S4): a yes
   # said by an older copy (a rollback to 0.3.29) kept no note of its address, and left the one before. Only when it
   # changed. An address only, never a credential.
@@ -4433,11 +4511,12 @@ limit_poll() {
   [ "$m" -le 40 ] || m=40
   # "aisle-rooms/1" as the loop's own polls say it (D121 step 2), or the room would read this held poll as a plugin that
   # hears one room, and the folder's next "listen here" for another room would move it.
-  code=$(curl -sS -m "$m" -A "aisle-plugin/${VER:-0.0.0} aisle-rooms/1" -o "$F" -w '%{http_code}' -H "@$HEADER_FILE" "$U$qs" 2>/dev/null)
-  if [ "$code" = 200 ]; then
-    slurp "$F"
+  local CURL_SAID ROOM_CODE ROOM_ANSWER     # its own, so the loop's last answer stays as it was
+  { CURL_SAID=$(curl -sS -m "$m" -A "aisle-plugin/${VER:-0.0.0} aisle-rooms/1" -w '|%{http_code}' -H @- "$U$qs" 2>/dev/null < "$FOLDER/header"); } 2>/dev/null
+  answer_of "$CURL_SAID"
+  if [ "$ROOM_CODE" = 200 ]; then
     re='"latest":([0-9]+)'
-    [[ $SL =~ $re ]] && LIMIT_AFTER="${BASH_REMATCH[1]}"
+    [[ $ROOM_ANSWER =~ $re ]] && LIMIT_AFTER="${BASH_REMATCH[1]}"
   fi
   SL="$keep_sl"
   m=$(( 20 - (SECONDS - t0) ))
@@ -4519,18 +4598,19 @@ while true; do
   case "$pcid" in *[!0-9a-f]*) pcid='' ;; esac
   [ "${#pcid}" -eq 32 ] || pcid=''
   [ -n "$pcid" ] && qs="${qs:-?}${qs:+&}pc=$pcid"
-  # Emptied before each poll: an answer curl could not write is never the one before it.
-  : > "$F"
   # "aisle-rooms/1": this plugin hears several rooms (D121 step 2), so "listen here" for another room adds it rather
   # than moving the folder. In the User-Agent, beside the version, so a one-room poll's request is as before.
-  code=$(curl -sS -m 40 -A "aisle-plugin/${VER:-0.0.0} aisle-rooms/1" -o "$F" -w '%{http_code}' -H "@$HEADER_FILE" "$U$qs" 2>/dev/null)
+  { CURL_SAID=$(curl -sS -m 40 -A "aisle-plugin/${VER:-0.0.0} aisle-rooms/1" -w '|%{http_code}' -H @- "$U$qs" 2>/dev/null < "$FOLDER/header"); } 2>/dev/null
+  answer_of "$CURL_SAID"
+  code="$ROOM_CODE"
   # The person may have picked another chat meanwhile. Then this one stops, and says nothing.
   if ! mine; then log "stop: another chat listens for $dir now"; exit 0; fi
   room_now
   if [ "$RNOW" != "$aroom" ]; then moved; continue; fi
   if [ "$code" = "401" ]; then
     # The credential is gone, or the room listens through another folder now: the room tells which.
-    case "$(role_of)" in
+    role_of
+    case "$ROOM_ROLE" in
       reporter) reporter ;;
       refused|old) lost ;;
       dropped) dropped_here ;;
@@ -4538,14 +4618,13 @@ while true; do
       *) room_down; sleep 20; continue ;;
     esac
   fi
-  # A 200 that is not the room's own answer, whole: an empty one (curl says 200 too when its file could not be written, on a
-  # full disk), a page of a web filter or a proxy, an answer cut short. Read as an answer with no news it was asked again
-  # at once, several times a second for as long as it lasted, with no word to anyone, and a folder that listens to several
-  # rooms took it for an older server's and forgot all of them but one, for good (mission bugs, 2026-12-23). So it is an
-  # answer that did not come, as a 502 is. The room's are JSON: {"latest":N,...}, or {"rooms":[...]} for several, and
+  # A 200 that is not the room's own answer, whole: an empty one, a page of a web filter or a proxy, an answer cut short.
+  # Read as an answer with no news it was asked again at once, several times a second for as long as it lasted, with no word
+  # to anyone, and a folder that listens to several rooms took it for an older server's and forgot all of them but one, for
+  # good (mission bugs, 2026-12-23). So it is an answer that did not come, as a 502 is. The room's are JSON: {"latest":N,...}, or {"rooms":[...]} for several, and
   # whatever a later server writes behind the list is no cut.
   if [ "$code" = "200" ]; then
-    slurp "$F"
+    SL="$ROOM_ANSWER"
     case "$SL" in
       '{"rooms":['*']}'|'{"rooms":['*'],"'*'}') ;;
       *'"rooms":['*) code="200, cut short" ;;
@@ -4566,7 +4645,7 @@ while true; do
   if [ -f "$down_note" ] || [ -f "$down_said" ]; then rm -f "$down_note" "$down_said"; fi
   # Several rooms (D121 step 2): every room's numbers, and a wake that names each room with news.
   if [ "$ROOMN" -gt 0 ]; then
-    slurp "$F"
+    SL="$ROOM_ANSWER"
     # A chat at its usage limit is told the wall, not this answer (job d17b), as for one room.
     limit_held
     first=''
@@ -4581,7 +4660,7 @@ while true; do
   fi
   # The answer's three numbers, read by bash alone (D121 step 1): three $(grep | cut) were six of a poll's eight
   # programs, and about 200 of a wake's 208 ms in Git Bash (research/d15-multi-room/measure.md).
-  slurp "$F"
+  SL="$ROOM_ANSWER"
   latest='' new='' unread='' capped=''
   re='"latest":([0-9]+)'; [[ $SL =~ $re ]] && latest="${BASH_REMATCH[1]}"
   re='"new":([0-9]+)'; [[ $SL =~ $re ]] && new="${BASH_REMATCH[1]}"

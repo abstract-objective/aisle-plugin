@@ -100,8 +100,8 @@ word() {
   esac
 }
 
-# The look. One stream, in parts that each start with a line holding byte 1 and the part's name (the plan's own byte 1s
-# are left out, or a line of it could end its part): this folder's own commits, the mark, every commit since the mark that
+# The look. One stream, in parts that each start with a line holding byte 1 and the part's name (each byte 1 of the plan's
+# own is a byte 2 here, or a line of it could end its part): this folder's own commits, the mark, every commit since the mark that
 # changed the plan (oldest first, each with its own lines; of a merge the lines that none of its parents has; as text,
 # whatever .gitattributes calls the plan), the plan now, and the plan as it was at the mark. Read byte by byte (LC_ALL=C:
 # else a Mac's tr ends at the first byte that is no UTF-8, and hides every job after it), with a byte 2 for each NUL, at

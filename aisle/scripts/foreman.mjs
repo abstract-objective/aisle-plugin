@@ -621,7 +621,7 @@ export async function loadTools(repo) {
 
 /** What runs.json keeps of a run, so a foreman started again can adopt it (job cl6b). Local only: never committed. */
 const KEPT = ['job', 'chain', 'source', 'model', 'try', 'state', 'pid', 'proc', 'branch', 'dir', 'base', 'startedAt', 'postedAt', 'seqBefore',
-  'claimSeq', 'claimAt', 'ran', 'lastRunningAt', 'changedAt', 'saves', 'secretHeld', 'ended', 'endedAt', 'envStep', 'killAt', 'pushFrom',
+  'claimSeq', 'claimAt', 'ran', 'lastRunningAt', 'changedAt', 'saves', 'secretHeld', 'unsaved', 'savedPart', 'ended', 'endedAt', 'envStep', 'killAt', 'pushFrom',
   'pushTries', 'nextPushAt', 'doneLine', 'adopted', 'exitCode', 'signal', 'caps', 'result', 'outside'];
 
 /**
@@ -632,7 +632,7 @@ export function createForeman(opts) {
   const {
     machine, repo, room, tools, clock = { now: () => Date.now() }, slots = 3, remote = 'origin', owner = '', self = false,
     hours = null, setup = null, worker = null, data = '', projectName = '', roomName = '', spawn: spawnIt = spawnWorker,
-    noSaveMinutes = NO_SAVE_MINUTES, runningMinutes = RUNNING_MINUTES, tickSeconds = TICK_SECONDS, log = () => {},
+    lockLeftMs = 10_000, noSaveMinutes = NO_SAVE_MINUTES, runningMinutes = RUNNING_MINUTES, tickSeconds = TICK_SECONDS, log = () => {},
     env = process.env, procInfo: procOf = procInfo, payByKey = false, whoPays: askWhoPays = whoPays,
   } = opts;
   if (!MACHINE.test(String(machine || ''))) throw new Error(`--machine is letters, digits, ".", "_" and "-", at most 32, not "${String(machine).slice(0, 40)}"`);
@@ -676,17 +676,20 @@ export function createForeman(opts) {
   // While usage credits would pay in the place of the plan: when its limit starts anew, of which sign-in that was said (who-pays.mjs
   // `login`, '' when it is not known; both kept in runs.json), and when it was last asked who is signed in.
   let creditsUntil = -Infinity, creditsLogin = '', creditsAsked = -Infinity;
+  /** One sign-in, also where Claude Code writes its date anew with a new token: nobody says that it stays the same to the second. */
+  const sameLogin = (a, b) => a === b || Math.abs(Date.parse(a) - Date.parse(b)) < 10 * MIN;
   /** Would usage credits pay for a worker of this sign-in now? Yes as well while it is not known whose limit was passed. */
-  const creditsHold = (now, login) => now < creditsUntil && (!creditsLogin || !login || login === creditsLogin);
+  const creditsHold = (now, login) => now < creditsUntil && (!creditsLogin || !login || sameLogin(login, creditsLogin));
   /** What a run's own lines said of usage credits (job wk1), told once for each limit. Paying: its run is ended already. */
   async function credits(r, now) {
     const c = r.credits;
     if (!c || payByKey) return;
     r.credits = null;
-    const until = c.until ?? now + 60 * MIN; // no time given: looked at again in an hour
+    // No time given: looked at again in an hour. One that is over already (a clock that is ahead): in ten minutes, not at once.
+    const until = Math.max(c.until ?? now + 60 * MIN, now + 10 * MIN);
     const when = `${iso(until).slice(0, 16).replace('T', ' ')}Z`;
     if (c.says === 'near') return sayPaid(creditsNear(when));
-    creditsUntil = r.login === creditsLogin ? Math.max(creditsUntil, until) : until;
+    creditsUntil = sameLogin(r.login, creditsLogin) ? Math.max(creditsUntil, until) : until;
     creditsLogin = r.login || '';
     return sayPaid(creditsPay(when, Boolean(creditsLogin)));
   }
@@ -740,8 +743,9 @@ export function createForeman(opts) {
   }
 
   /** A worktree's sign of life: HEAD, its status, and each changed file's time and size. */
+  // No look takes git's lock (--no-optional-locks): a foreman killed in that moment left it behind, and nothing could be saved after it.
   async function fingerprint(dir) {
-    const [h, s] = await Promise.all([git(['rev-parse', 'HEAD'], dir), git(['status', '--porcelain=v1', '-uall'], dir)]);
+    const [h, s] = await Promise.all([git(['rev-parse', 'HEAD'], dir), git(['--no-optional-locks', 'status', '--porcelain=v1', '-uall'], dir)]);
     const hash = createHash('sha1').update(h.out).update(s.out);
     for (const line of s.out.split(/\r?\n/).filter(Boolean).slice(0, 300)) {
       const p = line.slice(3).replace(/^"|"$/g, '').split(' -> ').pop();
@@ -752,7 +756,7 @@ export function createForeman(opts) {
 
   /** Paths outside the job's worktree that changed: the clone's status and new folders beside it (T10). */
   async function outsideNow() {
-    const s = await git(['status', '--porcelain=v1'], repo);
+    const s = await git(['--no-optional-locks', 'status', '--porcelain=v1'], repo);
     const wt = relative(repo, worktrees).split(/[\\/]/).join('/');
     const paths = s.out.split(/\r?\n/).filter(Boolean).map((l) => l.slice(3)).filter((p) => !(wt && !wt.startsWith('..') && (p === `${wt}/` || p.startsWith(`${wt}/`) || `${wt}/`.startsWith(p))));
     let beside = [];
@@ -768,23 +772,76 @@ export function createForeman(opts) {
     return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
   }
 
-  /** Commits what is on disk in the run's worktree (never .aisle-job or its kin), after the secret scan. → saved? */
-  async function save(r, subject, trailer) {
-    if (!r.dir || !existsSync(r.dir)) return false;
+  /**
+   * A git that was ended in the middle (the foreman killed, a power cut, its own time limit) leaves its lock, and each later one in that
+   * folder fails. Its worker is gone, so a lock that lies there unchanged for ten seconds is nobody's: it is taken away. → try again?
+   */
+  async function dropLeftLock(r) {
+    const lock = (await git(['rev-parse', '--path-format=absolute', '--git-path', 'index.lock'], r.dir)).out.trim();
+    const seen = () => { try { const s = statSync(lock); return `${s.ino} ${s.mtimeMs} ${s.size}`; } catch { return ''; } };
+    const was = lock ? seen() : '';
+    if (!was) return false;
+    await new Promise((d) => setTimeout(d, lockLeftMs));
+    if (seen() === was) {
+      try { unlinkSync(lock); } catch { return false; }
+      note(`${r.job}: a git lock that was left behind in its folder is taken away`);
+    }
+    return true;
+  }
+
+  /**
+   * A folder with a git of its own and a commit in it (something the worker cloned) goes to the branch as that commit's number alone,
+   * and git only warns of it: its files are on this disk and nowhere else. A submodule the project names is none. → words, or ''
+   */
+  async function pointerAlone(r) {
+    const raw = (await git(['diff', '--cached', '--raw', '-z', `${remote}/${r.base || await baseBranch()}`], r.dir)).out.split('\0');
+    const added = raw.flatMap((x, i) => (/^:(?!160000)\d{6} 160000 /.test(x) ? [raw[i + 1]] : []));
+    if (!added.length) return '';
+    const known = (await git(['config', '-f', '.gitmodules', '--get-regexp', '\\.path$'], r.dir)).out.split(/\r?\n/).map((l) => l.replace(/^\S+ /, ''));
+    const own = added.find((p) => !known.includes(p));
+    return own ? `${own} has a git of its own, so its files are on this disk alone` : '';
+  }
+
+  /**
+   * Commits what is on disk in the run's worktree (never .aisle-job or its kin), after the secret scan; `last`: at the run's end. What
+   * could not be saved is said, here and in the run's last line (r.unsaved): the push and the Done: went out as if all were saved.
+   * One thing git cannot take in (a file another program holds, a folder with a git of its own and no commit in it yet) keeps
+   * nothing else from the branch: the rest is saved, and the last line says that not all is (r.savedPart).
+   */
+  async function save(r, subject, trailer, { last = false } = {}) {
+    if (!r.dir || !existsSync(r.dir)) return;
+    const failed = (why, part = false) => {
+      // git's reason, not the first thing it says: on Windows a line about each file's line ends comes before it.
+      const lines = String(why).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const say = (lines.find((l) => /^(error|fatal):/.test(l)) ?? lines.find((l) => !/^(warning|hint):/.test(l)) ?? 'git gave no reason').slice(0, 200);
+      if (say !== r.unsaved || part !== r.savedPart) note(`${r.job}: ${part ? 'not all of ' : ''}what is on disk in ${r.dir} could ${part ? '' : 'not '}be saved: ${say}`);
+      r.unsaved = say;
+      r.savedPart = part;
+    };
+    const saved = () => { r.unsaved = ''; r.savedPart = false; };
     // Not `add -- . ':(exclude).aisle-job'`: naming an ignored file exits 1. Everything, then the job's files back out.
-    if ((await git(['add', '-A'], r.dir)).code !== 0) return false;
+    let add = await git(['add', '-A'], r.dir);
+    if (add.code !== 0 && last && await dropLeftLock(r)) add = await git(['add', '-A'], r.dir);
+    let left = '';
+    if (add.code !== 0) {
+      const rest = await git(['add', '-A', '--ignore-errors'], r.dir);
+      if (rest.code > 1) return failed(add.err);
+      if (rest.code) left = rest.err || add.err || 'git gave no reason';
+    }
     await git(['rm', '-q', '--cached', '--ignore-unmatch', '--', JOB_FILE, `${JOB_FILE}.*`], r.dir);
-    if ((await git(['diff', '--cached', '--quiet'], r.dir)).code === 0) return false;
+    left ||= await pointerAlone(r);
+    if ((await git(['diff', '--cached', '--quiet'], r.dir)).code === 0) return left ? failed(left, true) : saved();
     const diff = await git(['diff', '--cached'], r.dir);
     if (diffSecretHits(diff.out) > 0) {
       // D74: a secret scan before each commit. The change stays on disk, unstaged; the run's JSON counts the hold.
       await git(['reset', '-q'], r.dir);
       r.secretHeld = (r.secretHeld || 0) + 1;
-      return false;
+      return failed('a line in it looks like a secret, so it stays on this disk alone');
     }
     const c = await git(['commit', '-q', '-m', `${subject}\n\nAIsle-Job: ${r.job}${trailer ? ` ${trailer}` : ''}`], r.dir, { env: { ...env, ...r.identity } });
-    if (c.code === 0) { r.saves = (r.saves || 0) + 1; return true; }
-    return false;
+    if (c.code !== 0) return failed(c.err || c.out);
+    r.saves = (r.saves || 0) + 1;
+    if (left) failed(left, true); else saved();
   }
 
   /** job.mjs in the run's worktree (take, release), in this process: the project's own machinery. */
@@ -1073,7 +1130,9 @@ export function createForeman(opts) {
     const w = payer(dir);
     if (!w.ok) { await sayPaid(w.problem); return envFail(r, 'the check of who pays', now); }
     r.login = w.login || '';
-    // Claimed before another run passed the plan's limit: it goes back, or its first request is one that credits pay for.
+    // Claimed before another run passed the plan's limit, or while this folder was set up: it goes back, or its first request is one that
+    // credits pay for.
+    for (const x of live('running', 'killing')) await credits(x, now);
     if (creditsHold(now, r.login)) return envFail(r, 'the check of who pays', now);
     const node = p.plan.byId.get(r.job);
     const brief = briefOf(r, node, r.jobFile.packet);
@@ -1225,7 +1284,7 @@ export function createForeman(opts) {
       // cannot be written, or a release that fails, is said, and never keeps the work from its commit, its push and its last line.
       try { writeRuns(r); } catch (e) { note(`${r.job}: its numbers could not be written (${e?.code || e?.message})`); }
       const killed = ['turns', 'time', 'no-save', 'stopped', 'lost', 'key'].includes(r.ended);
-      await save(r, killed ? `${r.job}: what was on disk when the foreman ended the run (${r.ended}, unfinished)` : `${r.job}: the run's numbers (${RUNS_DIR}/${r.job}-${r.try}.json)`, killed ? '(unfinished)' : '');
+      await save(r, killed ? `${r.job}: what was on disk when the foreman ended the run (${r.ended}, unfinished)` : `${r.job}: the run's numbers (${RUNS_DIR}/${r.job}-${r.try}.json)`, killed ? '(unfinished)' : '', { last: true });
       if (existsSync(join(r.dir, JOB_FILE))) {
         try { jobTool(r, ['release', '--machine', me, ...(back ? ['--back'] : []), ...(data ? ['--data', data] : [])]); } catch (e) { note(`${r.job}: not released in its folder (${e?.code || e?.message})`); }
       }
@@ -1272,7 +1331,7 @@ export function createForeman(opts) {
       : r.ended === 'env' ? `Stalled: ${r.job} ${me} ${minutes} min ${r.envStep} failed`
         // The room's lines hold no bracket and no slash (foreman-outbox.mjs LINE_FORM): the key's name stays on this screen.
         : r.ended === 'key' ? `Stalled: ${r.job} ${me} ${minutes} min ended as ${String(r.paid || 'something else than the plan').replace(/ \(.*$/, '')} was paying`
-          : `Done: ${r.job} ${commit} branch ${r.branch} ${minutes} min ended ${r.ended}${pushed ? '' : ' pushed no'}${r.paid && !payByKey ? ` paid by ${r.paid.replace(/ \(.*$/, '')}` : ''}`;
+          : `Done: ${r.job} ${commit} branch ${r.branch} ${minutes} min ended ${r.ended}${r.unsaved ? (r.savedPart ? ' saved in part' : ' saved no') : ''}${pushed ? '' : ' pushed no'}${r.paid && !payByKey ? ` paid by ${r.paid.replace(/ \(.*$/, '')}` : ''}`;
     r.state = 'done';
     saveState();
     await say(r);
@@ -1343,11 +1402,12 @@ export function createForeman(opts) {
     stopping = true;
     if (!killAll) return;
     const now = clock.now();
-    for (const r of live('running')) await step(r, () => kill(r, 'stopped', now));
+    // Each asked again when its turn comes: a look that was on may have ended it meanwhile, and its last line would be posted twice.
+    for (const r of live('running')) await step(r, async () => { if (r.state === 'running') await kill(r, 'stopped', now); });
     await settled(KILL_GRACE_MS);
     for (const r of live('killing')) await step(r, async () => { if (!gone(r)) await killPid(r, true); });
     await settled(KILL_GRACE_MS);
-    for (const r of live('killing')) if (gone(r)) await step(r, () => end(r, clock.now()));
+    for (const r of live('killing')) await step(r, async () => { if (r.state === 'killing' && gone(r)) await end(r, clock.now()); });
   }
 
   async function dryRun() {

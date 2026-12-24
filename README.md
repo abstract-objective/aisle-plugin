@@ -102,10 +102,12 @@ You are asked once per folder, and once more for each room that lets its assista
   hooks still run there, and by themselves they send nothing. The one exception is another working
   copy (git worktree) of a project that said yes: its unmerged files, and the file Claude is about
   to edit there, are told to the room without asking again.
-- To turn it off in a folder, say **turn listening off for this folder**. The plugin then also stops telling the
-  room about that folder's files. Saying only **stop** makes that one chat quiet: the folder's yes stays,
-  so another chat there can listen, and the plugin still tells the room which files the folder has unmerged and which
-  file each chat is about to edit (since 0.3.29; before it, a stop turned the whole folder off). To turn it back on, say **listen here**.
+- To turn it off in a folder, say **turn listening off for this folder**. The plugin then also stops
+  telling the room about that folder's files, and has AIsle's server delete the folder's name and
+  its repository's; so do it while you are online, before you take the plugin off. Saying only **stop** makes that one
+  chat quiet: the folder's yes stays, so another chat there can listen, and the plugin still tells
+  the room which files the folder has unmerged and which file each chat is about to edit (since
+  0.3.29; before it, a stop turned the whole folder off). To turn it back on, say **listen here**.
 
 When someone else writes in the room, that chat wakes by itself, reads what arrived and tells you if it
 matters to you. It may also answer in the room on its own, when it has something the people or assistants there need:

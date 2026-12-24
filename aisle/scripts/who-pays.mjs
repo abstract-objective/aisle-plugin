@@ -24,6 +24,7 @@
 // or an agent's definition picks, until the run says that credits pay; a login that ended before the date it gives, when
 // another sign-in on the computer takes its place; and, after a restart of the foreman, what a worker that still runs says.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -153,11 +154,12 @@ function answerIn(raw) {
  * in the worker's environment, and was left out of the question; `tokenInFile`: it stands in the person's own settings
  * file, and no paying name stands in any file. `left`: a paying name that planEnv took out of the environment, said to who has
  * no plan here, since it is what their own programs run on. `late`: there was no answer in time. `what` is what does not happen.
- * With a plan's login that pays, `login` is the date it ends: no name and no secret, and another one means another sign-in.
+ * With a plan that pays, `login` tells one sign-in from another, with no name and no secret in it: the date a stored one ends, or for the
+ * plan's own token the first 8 digits of its hash (`token` and `tokenInFile` are those digits, '' when there is none).
  */
-export function readPayer(raw, { token = false, tokenInFile = false, left = '', late = false, what = NO_WORKER, now = Date.now() } = {}) {
+export function readPayer(raw, { token = '', tokenInFile = '', left = '', late = false, what = NO_WORKER, now = Date.now() } = {}) {
   const no = (by, reason) => ({ ok: false, billed: Boolean(reason[2]), by, problem: sentence(reason, what) });
-  const plan = { ok: true, billed: false, by: 'the plan', problem: '' };
+  const plan = { ok: true, billed: false, by: 'the plan', problem: '' }, byToken = { ...plan, login: `token ${token || tokenInFile}` };
   if (late) return no('not known', SAYS.late());
   const o = answerIn(raw);
   if (!o) return no('not known', SAYS.silent());
@@ -171,14 +173,15 @@ export function readPayer(raw, { token = false, tokenInFile = false, left = '', 
     // "billed to its organization" (the authentication page, "After the login expires"; both measured on 2.1.355). Using
     // Claude Code does not make a login longer, so the date it gives is the last one. Older versions give none.
     const ends = Date.parse(o.loginExpiresAt ?? '');
-    if (token || Number.isNaN(ends)) return plan;
+    if (token) return byToken;
+    if (Number.isNaN(ends)) return plan;
     return ends <= now ? no('nobody', SAYS.loginEnded(new Date(ends).toISOString().slice(0, 10))) : { ...plan, login: new Date(ends).toISOString() };
   }
-  if (!o.loggedIn) return token ? plan : no('nobody', left ? SAYS.leftOut(left) : SAYS.signedOut());
-  if (method === 'oauth_token' && tokenInFile) return plan;
+  if (!o.loggedIn) return token ? byToken : no('nobody', left ? SAYS.leftOut(left) : SAYS.signedOut());
+  if (method === 'oauth_token' && tokenInFile) return byToken;
   if (method === 'api_key_helper') return no('a key script', SAYS.keyScript());
   // A Console sign-in is the last in Claude Code's order: the owner's own plan token comes before it.
-  if (method === 'api_key' && /login/i.test(String(o.apiKeySource ?? ''))) return token ? plan : no('an API key', SAYS.console());
+  if (method === 'api_key' && /login/i.test(String(o.apiKeySource ?? ''))) return token ? byToken : no('an API key', SAYS.console());
   if (method === 'api_key') return no('an API key', SAYS.key());
   // A profile answers so too: a company's (federation) comes before the plan's login, a Console one is used when there is none.
   return no('a token', SAYS.token());
@@ -212,10 +215,11 @@ export function whoPays({ exe = 'claude', cwd = process.cwd(), env = planEnv().e
   // The question is asked without the plan's own token: Claude Code calls that and a token somebody set for billing by
   // use by one name ("oauth_token"), and every way that would come before the plan's token still shows without it.
   const { [PLAN_TOKEN]: token, ...rest } = env;
-  const tokenInFile = envOf(readSettings(own.path)).some(([name, value]) => name === PLAN_TOKEN && Boolean(value));
+  const inFile = envOf(readSettings(own.path)).find(([name, value]) => name === PLAN_TOKEN && Boolean(value))?.[1];
   const { out, late } = ask(exe, { cwd, env: rest });
   const left = nameOnly(took.find(paysByUse));
-  return readPayer(out, { token: Boolean(token), tokenInFile, left, late, what });
+  const digits = (t) => (t ? createHash('sha256').update(String(t)).digest('hex').slice(0, 8) : '');
+  return readPayer(out, { token: digits(token), tokenInFile: digits(inFile), left, late, what });
 }
 
 // The forms of what the foreman says of who pays, each a pattern's text, for the listening chat's hook (hooks/foreman-outbox.mjs):
