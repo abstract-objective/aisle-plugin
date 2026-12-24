@@ -22,6 +22,13 @@ import { dataFolderFromRoot } from './reopen-rules.mjs';
  */
 export const CHAT_MARK_WORDS = 'each chat keeps its own place';
 
+/**
+ * The words of a read_chat that takes `got` too (job rl1; server/mcp.mjs GOT_WORDS, held equal by a test). A chat keeps the tool
+ * list it began with, also when its room's server is newer by now or was put back to an older one: `got` goes only where that
+ * list says these words, or the engine would refuse the read.
+ */
+export const GOT_WORDS = 'gets again what did not arrive';
+
 /** The two tools that take `chat`, by the name the model calls them: `mcp__<server>__read_chat`, `..._whoami`. */
 export const CHAT_TOOLS = /^mcp__.+__(read_chat|whoami)$/;
 
@@ -35,11 +42,14 @@ export function chatToolOf(name) {
  * Whether the server behind this tool takes `chat`: its read_chat, in the chat's own tool list, says
  * CHAT_MARK_WORDS. Anything else (no list, a list without that tool, other words) is no.
  */
-export function takesChat(tools, name) {
+export const takesChat = (tools, name) => readSays(tools, name, CHAT_MARK_WORDS);
+/** The same for `got`. */
+export const takesGot = (tools, name) => readSays(tools, name, GOT_WORDS);
+function readSays(tools, name, words) {
   const t = chatToolOf(name);
   if (!t || !Array.isArray(tools)) return false;
   const read = tools.find((x) => x?.name === `mcp__${t.server}__read_chat`);
-  return typeof read?.description === 'string' && read.description.includes(CHAT_MARK_WORDS);
+  return typeof read?.description === 'string' && read.description.includes(words);
 }
 
 /**
@@ -92,4 +102,57 @@ export function namedFileOf(root, sessionId) {
   const data = dataFolderFromRoot(root);
   const sid = sessionText(sessionId);
   return data && sid.length >= 8 && sid !== 'unknown' && sid !== 'worker' ? `${data}/named-${sid}` : null;
+}
+
+// ---- The last message that reached this chat (job rl1) ----
+//
+// The room can not see whether an answer arrived: the connection may break behind the server. This hook can, as it gets what
+// Claude gets. So each read_chat says `got`, the last message that reached this chat in that room, and the room gives again what
+// did not, however much later, and nothing else. Kept in memory: after a restart the room guesses until the first answer.
+
+/** A message's header line, and the line of every read that names its room (engine/aisle/chat.mjs). */
+const HEADER = /^#(\d{1,12}) .+ · \d{4}-\d\d-\d\d \d\d:\d\dZ:$/gm;
+const READ_OF = /^Acting: (?:on|off) in room ([0-9a-f-]{36})\b/m;
+
+/** What has reached the chats of this Claude Code: the last message in each room, and which room a call's own words mean. */
+export const newArrivals = () => ({ last: new Map(), rooms: new Map() });
+
+/**
+ * An answer longer than Claude Code gives Claude in one piece is saved to a file, and Claude is told so (2.1.355: "Error: result
+ * (131,020 characters across 1,214 lines) exceeds maximum allowed tokens. Output has been saved to ...", handed to this hook as
+ * the result itself, with no isError; other tools' long results open with <persisted-output>). It arrived, though no number can be
+ * read from it: all that this read gave counts as here, until the next answer says its own number or is lost.
+ */
+const SAVED = /^(?:Error: result \([\d,]+ characters[^\n]* exceeds maximum allowed tokens|<persisted-output>)/;
+const ALL = Number.MAX_SAFE_INTEGER;
+
+const wordsOf = (call) => `${call.chat} ${chatToolOf(call.tool)?.server} ${call.room ?? ''}`;
+
+/** The named read with `got` on it, once something is known of its room; never one the model wrote. */
+export function withGot(call, seen) {
+  const { got: _guessed, ...rest } = call;
+  const words = wordsOf(rest);
+  const got = seen.last.get(seen.rooms.get(words) ?? words);
+  return got === undefined ? rest : { ...rest, got };
+}
+
+/**
+ * Learn from what came back, as Claude Code hands it on: `{ result: [{ type: 'text', text }] }`, or `isError` when the
+ * connection broke or the time ran out. A failed read leaves the last number as it was, so the next one says so; the first of a
+ * room says 0. An answer in a form not known here teaches nothing.
+ */
+export function noteArrival(call, out, seen) {
+  const words = wordsOf(call);
+  const at = seen.rooms.get(words) ?? words;
+  const text = typeof out?.result === 'string' ? out.result : (Array.isArray(out?.result) ? out.result : []).map((b) => (typeof b?.text === 'string' ? b.text : '')).join('\n');
+  if (SAVED.test(text)) { seen.last.set(at, ALL); return; }
+  if (!out || out.isError) { if ((seen.last.get(at) ?? ALL) === ALL) seen.last.set(at, 0); return; }
+  const room = READ_OF.exec(text)?.[1];
+  if (!room) return;
+  const key = `${call.chat} ${chatToolOf(call.tool)?.server} id ${room}`;
+  seen.rooms.set(words, key);
+  seen.last.delete(words);
+  const last = Math.max(0, ...[...text.matchAll(HEADER)].map((m) => Number(m[1])));
+  const had = seen.last.get(key) ?? 0;
+  if (last) seen.last.set(key, Math.max(last, had === ALL ? 0 : had));
 }

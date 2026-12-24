@@ -147,11 +147,18 @@ export function traceLine(now, what) {
   return `${when} ${String(what ?? '').replace(/\s+/g, ' ').trim().slice(0, 240)}`;
 }
 
-/** The trace file's text with `line` added last and only the newest TRACE_LINES kept. */
+/** A line that says only that a check was not due yet. */
+const onlyNotDue = (line) => /^\S+ not due: /.test(line ?? '');
+
+/**
+ * The trace file's text with `line` added last and only the newest TRACE_LINES kept. Of several "not due" in a row the newest
+ * alone stays: every chat opened within the hour writes one, and on a busy computer they were 31 of the 40 lines, so what a check
+ * that ran had found was gone within hours (job su5, measured on two computers).
+ */
 export function withTraceLine(text, line) {
-  const lines = String(text ?? '').split(/\r?\n/).filter((l) => l.trim());
-  lines.push(line);
-  return `${lines.slice(-TRACE_LINES).join('\n')}\n`;
+  const lines = [...String(text ?? '').split(/\r?\n/).filter((l) => l.trim()), line];
+  const kept = lines.filter((l, i) => !(onlyNotDue(l) && onlyNotDue(lines[i + 1])));
+  return `${kept.slice(-TRACE_LINES).join('\n')}\n`;
 }
 
 /** The trace's words for each early return and each outcome. */

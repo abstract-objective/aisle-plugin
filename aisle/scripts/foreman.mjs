@@ -24,8 +24,12 @@
 //     --setup "<cmd>"     the project's setup command, run first in each new worktree (D74 amended: a worktree never
 //                         built failed 576 of 577 tests); default: a "Setup: <cmd>" line in aisle/GOAL.md, else none
 //     --worker "<cmd>"    the worker's command instead of claude -p (a stub in tests), split at spaces ("..." one word); it
-//                         gets the brief on stdin and runs in the worktree. Without it the real command runs, and the
+//                         gets the brief on stdin, runs in the worktree, and must stay until its work is done: its end is
+//                         the run's end, whatever it left running. Without it the real command runs, and the
 //                         foreman refuses to start where wall 49 is not done (on Windows: only inside WSL2)
+//     --pay-by-key        let workers cost money for each request, by an API key, a cloud provider or usage credits that
+//                         this computer or account has. Only the person who pays may choose it; an assistant never adds
+//                         it by itself. Without it a worker runs on the plan, or does not start (job wk1, below)
 //     --data DIR          the plugin's data folder for job.mjs's give-back notes (default: job.mjs's own)
 //     --state DIR         this foreman's own files: recorded pids, outbox, the runs JSON with its arm (default: the
 //                         clone's git folder, aisle-foreman/<machine>; never committed)
@@ -53,6 +57,15 @@
 // (retried every 5 minutes for 2 hours) and `Done: <job> <commit> branch <branch> <n> min ended <how>`.
 // The kill is by the recorded pid only: taskkill /T on Windows, the process group on Linux and macOS.
 //
+// Who pays (job wk1, who-pays.mjs): `claude -p` uses an API key in its environment before the plan and asks nobody. So the
+// variables that pay by use are taken out of the worker's environment (never the person's) and fast mode is off there.
+// Before a job is claimed and again in its worktree the foreman asks who pays; when it is not the plan, nothing starts, and
+// one sentence says what to do, on its screen and once in the room. A run whose first line names a key or fast mode all the
+// same is ended at once and given back, and so is one that goes on past the plan's limit on usage credits; then nothing is
+// claimed until that limit starts anew or another plan signs in. With --pay-by-key none of this holds, and the run's first Running: line says it. A
+// --worker command that is not `claude` itself loses the paid variables too and is ended the same way when it prints
+// Claude Code's lines, but it is not asked who pays before it starts.
+//
 // The listening chat's half (job cl6b, T16): at its start the foreman writes link.json in <git common dir>/aisle-foreman/
 // <machine>, naming its outbox and room file. The plugin's hooks/foreman-outbox.mjs, in the folder's listening chat,
 // wakes that chat when the outbox has a line not yet posted, marks each line the room took, and keeps the room file from
@@ -76,6 +89,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { readJob, parseGate, jobCaps, foremanStart, foremanTick, diffSecretHits, JOB_FILE } from '../hooks/gate.mjs';
+import { PAY_BY_KEY, creditsIn, creditsNear, creditsPay, isClaude, paidInInit, planEnv, whoPays } from './who-pays.mjs';
 
 export const RUNNING_MINUTES = 10;
 export const NO_SAVE_MINUTES = 30;
@@ -87,6 +101,8 @@ export const TICK_SECONDS = 60;
 /** A gap between two ticks longer than this is a sleep: it is not running time (part2 §3, D74's caps in running time). */
 export const SLEEP_GAP_MINUTES = 5;
 export const KILL_GRACE_MS = 10_000;
+/** A worker has ended and something it started still holds its output open: after this long with nothing said, the run is over. */
+export const DRAIN_MS = 5_000;
 /** A process is the worker recorded only when it started within this of the recorded spawn (job cl6b's restart). */
 export const PROC_SLACK_MS = 5_000;
 /** How long a foreman waits after taking the lock before it reads it again, to see it is still its own (job cl6c). */
@@ -98,7 +114,7 @@ export const BRIEF_FILE = '.aisle-job.brief';
 export const RUNS_DIR = 'aisle/runs';
 export const MODELS = Object.freeze(['haiku', 'sonnet', 'opus']);
 /** How a run ended, the runs JSON's "ended" (part1a §2b step 7, plus the foreman's own). */
-export const ENDS = Object.freeze(['result', 'exit', 'failed', 'turns', 'time', 'no-save', 'env', 'stopped', 'lost']);
+export const ENDS = Object.freeze(['result', 'exit', 'failed', 'turns', 'time', 'no-save', 'env', 'stopped', 'lost', 'key']);
 export const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 export const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 
@@ -269,7 +285,8 @@ export function setupOf(goalText) {
   return '';
 }
 
-/** One stream-json line into the run's counts: turns, responses, tokens by model, subagents, the result. Never its text. */
+/** One stream-json line into the run's counts: turns, responses, tokens by model, subagents, the result, and what pays for it
+ * when that is not the plan (job wk1: `r.paid`, and `r.credits` for usage credits near the plan's limit). Never its text. */
 export function countLine(r, line) {
   let e;
   try { e = JSON.parse(line); } catch { return; }
@@ -292,6 +309,12 @@ export function countLine(r, line) {
     if (main && Array.isArray(e.message.content)) {
       for (const c of e.message.content) if (c?.type === 'tool_use' && (c.name === 'Task' || c.name === 'Agent')) r.agentUses.add(String(c.id ?? r.agentUses.size));
     }
+  } else if (e.type === 'system') {
+    r.paid = paidInInit(e) || r.paid;
+  } else if (e.type === 'rate_limit_event') {
+    const c = creditsIn(e);
+    if (c.says && (c.says === 'paying' || r.credits?.says !== 'paying')) r.credits = c;   // that credits pay is never overwritten before it is told
+    if (c.says === 'paying') r.paid = 'usage credit';
   } else if (e.type === 'result') {
     const subtype = String(e.subtype ?? '');
     r.result = { subtype: SAFE_VALUE.test(subtype) ? subtype : 'other', turns: num(e.num_turns), durationMs: num(e.duration_ms), isError: e.is_error === true };
@@ -321,6 +344,9 @@ const hhmmZ = (ms) => iso(ms).slice(11, 16) + 'Z';
  * wakes none of the person's other computers nor counts toward their 48 wakes; it stays in the room, for aroundYou.
  */
 export const runningLine = (job, machine, ms) => `Running: ${job} ${machine} ${hhmmZ(ms)}`;
+/** The first Running: line of a run started with --pay-by-key (job wk1). Longer than the form that wakes nobody, so the
+ * person's other chats see it once. */
+export const paidRunningLine = (job, machine, ms) => `${runningLine(job, machine, ms)} paid by use as chosen with ${PAY_BY_KEY}`;
 
 /** Around you: the other jobs the room shows running in the last 20 minutes (their Running: lines), as job@machine. */
 export function aroundYou(lines, now, job) {
@@ -571,6 +597,16 @@ export function stateDirOf(repo, machine) {
   return join(common || join(repo, '.git'), 'aisle-foreman', String(machine).toLowerCase());
 }
 
+/** How many runs an earlier foreman left that are not over, by its runs.json. One that cannot be read may hold some: 1. */
+export function leftRuns(state, machine) {
+  let text;
+  try { text = readFileSync(join(state, 'runs.json'), 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? 0 : 1; }
+  try {
+    const s = JSON.parse(text);
+    return String(s?.machine) === String(machine).toLowerCase() && Array.isArray(s.runs) ? s.runs.filter((r) => r && r.state !== 'done').length : 0;
+  } catch { return 1; }
+}
+
 /** The project's own machinery (tools/job.mjs and the engine), loaded from the clone, so the plugin carries no copy. */
 export async function loadTools(repo) {
   const at = (p) => pathToFileURL(join(repo, p)).href;
@@ -597,7 +633,7 @@ export function createForeman(opts) {
     machine, repo, room, tools, clock = { now: () => Date.now() }, slots = 3, remote = 'origin', owner = '', self = false,
     hours = null, setup = null, worker = null, data = '', projectName = '', roomName = '', spawn: spawnIt = spawnWorker,
     noSaveMinutes = NO_SAVE_MINUTES, runningMinutes = RUNNING_MINUTES, tickSeconds = TICK_SECONDS, log = () => {},
-    env = process.env, procInfo: procOf = procInfo,
+    env = process.env, procInfo: procOf = procInfo, payByKey = false, whoPays: askWhoPays = whoPays,
   } = opts;
   if (!MACHINE.test(String(machine || ''))) throw new Error(`--machine is letters, digits, ".", "_" and "-", at most 32, not "${String(machine).slice(0, 40)}"`);
   if (!room || typeof room.read !== 'function' || typeof room.post !== 'function') throw new Error('the foreman needs a room to read and post to');
@@ -612,6 +648,7 @@ export function createForeman(opts) {
   const said = new Set();
   const batch = { key: null, ran: 0 };
   const exits = new Map();
+  const letGo = new Map();   // run → ends the wait for what its worker left behind, once the worker itself has ended (job wk4)
 
   const git = (args, cwd = repo, o = {}) => sh('git', args, { cwd, env: o.env || env, timeout: o.timeout || 120_000 });
   const note = (t) => { if (!said.has(t)) { said.add(t); log(t); } };
@@ -624,6 +661,35 @@ export function createForeman(opts) {
   const step = async (r, what) => { try { await what(); } catch (e) { note(`${r.job}: ${String(e?.message || e).slice(0, 160)}; tried again at the next look`); } };
   /** A run's last line, posted once: `unsaid` until the outbox has it, so the next look posts one that could not be written. */
   const say = async (r) => { r.unsaid = true; await post(r.doneLine); r.unsaid = false; };
+  // Who pays (job wk1): the worker's own environment without the variables that pay by use, and what Claude Code says in
+  // `dir`. A --worker command that is another program loses its keys too, and cannot be asked. `whoPays` is an option so
+  // that a test never asks the computer's own Claude Code.
+  const program = worker ? (Array.isArray(worker) ? worker : words(worker))[0] : 'claude';
+  const asked = !payByKey && isClaude(program);
+  const { env: workerEnv, took } = payByKey ? { env, took: [] } : planEnv(env, { own: !isClaude(program) });
+  const payer = (dir) => (asked ? askWhoPays({ exe: program, cwd: dir, env: workerEnv, took }) : { ok: true });
+  // Who has a plan and, say, a company's gateway set finds here why the workers go past it. On the screen alone: names, no values.
+  if (took.length) note(`left out of the workers' environment, as each can bill by use or pick another model: ${took.join(', ')}`);
+  const saidInRoom = new Set();
+  /** What the plan does not pay for, said on the foreman's screen, and once in the room: at night nobody looks at the screen. */
+  const sayPaid = async (text) => { note(text); if (!saidInRoom.has(text)) { saidInRoom.add(text); await post(`Foreman ${me}: ${text}`); } };
+  // While usage credits would pay in the place of the plan: when its limit starts anew, of which sign-in that was said (who-pays.mjs
+  // `login`, '' when it is not known; both kept in runs.json), and when it was last asked who is signed in.
+  let creditsUntil = -Infinity, creditsLogin = '', creditsAsked = -Infinity;
+  /** Would usage credits pay for a worker of this sign-in now? Yes as well while it is not known whose limit was passed. */
+  const creditsHold = (now, login) => now < creditsUntil && (!creditsLogin || !login || login === creditsLogin);
+  /** What a run's own lines said of usage credits (job wk1), told once for each limit. Paying: its run is ended already. */
+  async function credits(r, now) {
+    const c = r.credits;
+    if (!c || payByKey) return;
+    r.credits = null;
+    const until = c.until ?? now + 60 * MIN; // no time given: looked at again in an hour
+    const when = `${iso(until).slice(0, 16).replace('T', ' ')}Z`;
+    if (c.says === 'near') return sayPaid(creditsNear(when));
+    creditsUntil = r.login === creditsLogin ? Math.max(creditsUntil, until) : until;
+    creditsLogin = r.login || '';
+    return sayPaid(creditsPay(when, Boolean(creditsLogin)));
+  }
   const active = (r) => ['pending', 'starting', 'running', 'killing'].includes(r.state);
   const live = (...s) => runs.filter((r) => s.includes(r.state));
   /** How long a Claim: stays open with no end (job.mjs's CLAIM_HOURS, the rule openClaim and takeable read). */
@@ -774,7 +840,7 @@ export function createForeman(opts) {
       }).concat(waiting);
       const tmp = join(state, `runs.json.${process.pid}.tmp`);
       const fd = openSync(tmp, 'w');
-      try { writeFileSync(fd, `${JSON.stringify({ v: 2, machine: me, pid: process.pid, runs: list, mine: mine.slice(-200) }, null, 1)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+      try { writeFileSync(fd, `${JSON.stringify({ v: 2, machine: me, pid: process.pid, ...(Number.isFinite(creditsUntil) ? { creditsUntil, creditsLogin } : {}), runs: list, mine: mine.slice(-200) }, null, 1)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
       whileHeld(() => renameSync(tmp, join(state, 'runs.json')));
     } catch { /* the record is for a person; the run goes on */ }
   }
@@ -820,6 +886,9 @@ export function createForeman(opts) {
       }
       if (!saved || String(saved.machine) !== me || !Array.isArray(saved.runs)) { waiting = []; recovered = true; return; }
       waiting = saved.runs;
+      // Learned again it would cost a request that credits pay for (job wk1). Not where somebody chose to pay by use, and not when
+      // it is not known of which sign-in it was said: then it is learned again, or who changed the account waited for the old one.
+      if (!payByKey && saved.creditsLogin && Number(saved.creditsUntil) > now) { creditsUntil = Number(saved.creditsUntil); creditsLogin = String(saved.creditsLogin); }
       for (const m of Array.isArray(saved.mine) ? saved.mine : []) {
         if (m && JOB_ID.test(String(m.job)) && !mine.some((x) => x.job === m.job && x.at === m.at)) mine.push({ job: String(m.job), machine: me, at: String(m.at), back: m.back ? String(m.back) : null });
       }
@@ -906,6 +975,11 @@ export function createForeman(opts) {
     const gateWorkers = p.gate.rules?.workers?.value ?? 3;
     const free = Math.min(slots, gateWorkers) - busyNow;
     if (free <= 0 || stopping) return [];
+    // Usage credits would pay. That was said of one sign-in and another plan has a limit of its own, so with a job to claim it is
+    // asked every 10 minutes who is signed in (the outside reader of 0.3.43: a change of account waited up to a week).
+    const held = now < creditsUntil;
+    const holds = () => { note(`nothing is claimed until ${iso(creditsUntil).slice(0, 16)}Z, when the plan's limit starts anew${creditsLogin ? ', or until another plan is signed in' : ''}: usage credits would pay`); return []; };
+    if (held && (dry || now - creditsAsked < 10 * MIN)) return holds();
     const st = tools.jobStates(p.plan, { now: new Date(now) });
     const t = tools.job.takeable(p.plan, st, { claims: lines, mine, machine: me, now, maxHours: self ? hours : null });
     const ours = new Set(runs.filter((r) => active(r) || r.state === 'ending' || r.state === 'pushing').map((r) => r.job));
@@ -935,6 +1009,17 @@ export function createForeman(opts) {
       // The gate's foreman rules before a start (cl4: workers, hours per batch, dollars per batch, night).
       const g = foremanStart({ job: { id: c.id, limits: {} }, gate: p.gate, state: { running: count, batchHours: (batch.key === null || batch.key === c.batch ? batch.ran : 0) / 3_600_000, batchDollars: 0, localTime: localHHMM(now) } });
       if (g.decision === 'deny') { note(g.message); break; }
+      // Job wk1: a job is claimed only while the plan pays, so none is claimed and given back for a sign-in.
+      if (!dry && !picked.length) {
+        const w = payer(repo);
+        if (!w.ok) { await sayPaid(w.problem); break; }
+        if (held) {
+          creditsAsked = now;
+          if (creditsHold(now, w.login)) return holds();
+          creditsUntil = -Infinity;
+          log('another plan is signed in: jobs are claimed again');
+        }
+      }
       picked.push(c);
       if (dry) continue;
       if (batch.key === null) { batch.key = c.batch; batch.ran = 0; }
@@ -984,6 +1069,12 @@ export function createForeman(opts) {
     const jobText = readFileSync(join(dir, JOB_FILE), 'utf8');
     r.jobFile = readJob(jobText);
     r.caps = jobCaps(r.jobFile, p.gate);
+    // Asked again in the worktree (job wk1): the base's own settings files, as this worker would read them.
+    const w = payer(dir);
+    if (!w.ok) { await sayPaid(w.problem); return envFail(r, 'the check of who pays', now); }
+    r.login = w.login || '';
+    // Claimed before another run passed the plan's limit: it goes back, or its first request is one that credits pay for.
+    if (creditsHold(now, r.login)) return envFail(r, 'the check of who pays', now);
     const node = p.plan.byId.get(r.job);
     const brief = briefOf(r, node, r.jobFile.packet);
     writeFileSync(join(dir, BRIEF_FILE), brief);
@@ -995,7 +1086,7 @@ export function createForeman(opts) {
     saveState();
     let child;
     try {
-      child = spawnIt({ argv, cwd: dir, env: { ...env, ...r.identity, AISLE_JOB: r.job, AISLE_MACHINE: me }, input: brief });
+      child = spawnIt({ argv, cwd: dir, env: { ...workerEnv, ...r.identity, AISLE_JOB: r.job, AISLE_MACHINE: me }, input: brief });
     } catch { return envFail(r, 'spawn', now); }
     r.pid = child.pid;
     r.state = 'running';
@@ -1003,39 +1094,65 @@ export function createForeman(opts) {
     r.fp = null;
     r.outBytes = 0;
     r.lastOut = 0;
-    let rest = '';
+    let rest = '', heard = 0;
     child.stdout?.on('data', (d) => {
+      heard = Date.now();
       r.outBytes += d.length;
       rest += d.toString('utf8');
       if (rest.length > 8 * 1024 * 1024) rest = '';
       const parts = rest.split('\n');
       rest = parts.pop();
       for (const line of parts) countLine(r, line);
+      if (payByKey) return;
+      // Job wk1: something else than the plan pays, and nobody chose that: ended now, not at the next tick.
+      if (r.paid && r.state === 'running') kill(r, 'key', clock.now()).catch(() => { /* the next tick's caps end it */ });
     });
-    child.stderr?.on('data', (d) => { r.outBytes += d.length; });
+    child.stderr?.on('data', (d) => { heard = Date.now(); r.outBytes += d.length; });
     exits.set(r, new Promise((done) => {
+      const over = (code, signal) => { if (rest) countLine(r, rest); rest = ''; r.exited = true; r.exitCode = code; r.signal = signal; done(); };
       child.on('error', () => { r.exited = true; r.exitCode = r.exitCode ?? null; done(); });
-      child.on('close', (code, signal) => { if (rest) countLine(r, rest); r.exited = true; r.exitCode = code; r.signal = signal; done(); });
+      child.on('close', over);
+      // The worker itself has ended: from now on its pid may be another program's, so killPid never uses it again. Something it
+      // started can still hold its output open, and 'close' waits for that: until DRAIN_MS of silence, not for ever. The silence
+      // is counted after what waits has been read (setImmediate), or a computer that slept would lose the last lines.
+      child.on('exit', (code, signal) => {
+        r.left = true;
+        heard = Date.now();
+        // What was left may talk for ever (a dev server's log): then a cap or a stop ends the wait through killPid.
+        const hangUp = () => { if (r.exited) return; child.stdout?.destroy(); child.stderr?.destroy(); over(code, signal); };
+        letGo.set(r, hangUp);
+        const look = () => setTimeout(() => setImmediate(() => {
+          if (r.exited) return;
+          if (Date.now() - heard < DRAIN_MS) { look(); return; }
+          hangUp();
+        }), DRAIN_MS).unref();
+        look();
+      });
     }));
     mine.push({ job: r.job, machine: me, at: iso(now), back: null });
     saveState();
-    await post(runningLine(r.job, me, now));
+    await post(payByKey ? paidRunningLine(r.job, me, now) : runningLine(r.job, me, now));
     r.lastRunningAt = now;
   }
 
   /**
-   * The kill, by the recorded pid. A worker this foreman spawned is its own child (its handle is held, so the pid is
-   * its); an adopted one (job cl6b) is killed only while its command line and start time are still the ones recorded,
-   * and otherwise taken as gone.
+   * The kill, by the recorded pid. A worker this foreman spawned is its own child: until its exit the handle is held, so
+   * the pid is its; after it the pid may be another program's (Windows gives one out again within minutes), so nothing is
+   * killed, only what still holds its output is let go. An adopted one (job cl6b) is killed only while its command line and
+   * start time are still the ones recorded, and otherwise taken as gone.
    */
   async function killPid(r, hard = false) {
+    if (r.left && !r.exited) letGo.get(r)?.();
+    if (r.left || r.exited) return false;
     if (r.adopted && !(await stillOurs(r))) { r.exited = true; return false; }
     return killTree(r.pid, { hard });
   }
 
   async function kill(r, why, now) {
     r.state = 'killing';
-    r.ended = why;
+    // A worker that has ended by itself and said its result has finished: it keeps that, and this only ends the wait for what it
+    // left. A result alone is not the end: a test suite that it started in the background can give it another turn.
+    r.ended = r.left && r.result ? null : why;
     r.killAt = now;
     r.endedAt = now;
     r.killReal = Date.now();
@@ -1050,13 +1167,15 @@ export function createForeman(opts) {
   }
 
   async function watch(r, now) {
+    if (r.state !== 'running' && r.state !== 'killing') return;   // a stop ended it while this look was busy with another run
     if (gone(r)) {
       // An adopted worker that ended by itself: its result line went to the foreman before, so it reads "exit" (exit: null).
       if (r.adopted && !r.ended) r.ended = 'exit';
       return end(r, now);
     }
     if (r.state === 'killing') {
-      if (!r.hardKilled && Date.now() - r.killReal >= KILL_GRACE_MS) { r.hardKilled = true; await killPid(r, true); }
+      // Once more after the hard one: a worker that ended by it can have left a program that talks on, and only killPid lets go of that.
+      if (Date.now() - r.killReal >= KILL_GRACE_MS && (!r.hardKilled || r.left)) { r.hardKilled = true; await killPid(r, true); }
       return;
     }
     // A sign of life: the worktree or the worker's output changed since the last tick. The first look only sets the mark.
@@ -1088,8 +1207,13 @@ export function createForeman(opts) {
   async function end(r, now) {
     r.state = 'ending';
     r.endedAt = r.endedAt ?? now;
+    // It ended by itself, with its result, while it was being ended: the job is done, and not given back to be done a second time.
+    if (r.exitCode === 0 && r.result?.subtype === 'success' && !r.result.isError) r.ended = 'result';
     if (!r.ended) r.ended = r.result ? (r.result.subtype === 'error_max_turns' ? 'turns' : 'result') : r.exitCode === 0 ? 'exit' : 'failed';
-    const back = r.ended === 'no-save' || r.ended === 'env';
+    if (r.ended === 'key') note(`${r.job}: ${r.paid || 'something else than the plan'} was paying for its worker, so it was ended and the job is given back`);
+    // Its first line and its last can be read in one go: then it was over before it could be ended, and what paid is still said.
+    else if (r.paid && !payByKey) note(`${r.job}: ${r.paid} was paying for its worker, which had ended by then`);
+    const back = r.ended === 'no-save' || r.ended === 'env' || r.ended === 'key';
     saveState();
     if (r.dir && existsSync(r.dir)) {
       try { r.gateLog = gateLogCounts(readFileSync(join(r.dir, `${JOB_FILE}.log`), 'utf8')); } catch { r.gateLog = null; }
@@ -1100,7 +1224,7 @@ export function createForeman(opts) {
       // The runs JSON before any verdict (part2 §5c), committed on the branch with no arm (T3); the arm stays here. One that
       // cannot be written, or a release that fails, is said, and never keeps the work from its commit, its push and its last line.
       try { writeRuns(r); } catch (e) { note(`${r.job}: its numbers could not be written (${e?.code || e?.message})`); }
-      const killed = ['turns', 'time', 'no-save', 'stopped', 'lost'].includes(r.ended);
+      const killed = ['turns', 'time', 'no-save', 'stopped', 'lost', 'key'].includes(r.ended);
       await save(r, killed ? `${r.job}: what was on disk when the foreman ended the run (${r.ended}, unfinished)` : `${r.job}: the run's numbers (${RUNS_DIR}/${r.job}-${r.try}.json)`, killed ? '(unfinished)' : '');
       if (existsSync(join(r.dir, JOB_FILE))) {
         try { jobTool(r, ['release', '--machine', me, ...(back ? ['--back'] : []), ...(data ? ['--data', data] : [])]); } catch (e) { note(`${r.job}: not released in its folder (${e?.code || e?.message})`); }
@@ -1146,7 +1270,9 @@ export function createForeman(opts) {
     // at its next start, and one stopped after posts nothing more, since the outbox has it.
     r.doneLine = r.ended === 'no-save' ? `Stalled: ${r.job} ${me} ${minutes} min no save`
       : r.ended === 'env' ? `Stalled: ${r.job} ${me} ${minutes} min ${r.envStep} failed`
-        : `Done: ${r.job} ${commit} branch ${r.branch} ${minutes} min ended ${r.ended}${pushed ? '' : ' pushed no'}`;
+        // The room's lines hold no bracket and no slash (foreman-outbox.mjs LINE_FORM): the key's name stays on this screen.
+        : r.ended === 'key' ? `Stalled: ${r.job} ${me} ${minutes} min ended as ${String(r.paid || 'something else than the plan').replace(/ \(.*$/, '')} was paying`
+          : `Done: ${r.job} ${commit} branch ${r.branch} ${minutes} min ended ${r.ended}${pushed ? '' : ' pushed no'}${r.paid && !payByKey ? ` paid by ${r.paid.replace(/ \(.*$/, '')}` : ''}`;
     r.state = 'done';
     saveState();
     await say(r);
@@ -1182,7 +1308,7 @@ export function createForeman(opts) {
       if (!recovered) await recover(now);
       advance(now);
       for (const r of live('done')) if (r.unsaid) await step(r, () => say(r));
-      for (const r of live('running', 'killing')) await step(r, () => watch(r, now));
+      for (const r of live('running', 'killing')) await step(r, async () => { await credits(r, now); await watch(r, now); });
       for (const r of live('pushing')) if (now >= r.nextPushAt) await step(r, () => pushAndPost(r, now));
       let messages = null;
       try { messages = await room.read(); } catch (e) { note(`the room cannot be read (${String(e?.message || e).slice(0, 120)}): nothing new starts; running workers go on`); }
@@ -1238,10 +1364,10 @@ export function createForeman(opts) {
 
 // ---- 5. The command ---------------------------------------------------------------------------------------------------
 
-const USAGE = 'node plugins/aisle/scripts/foreman.mjs --machine M [--room FILE] [--outbox FILE] [--slots N] [--owner NAME] [--self] [--hours N] [--repo DIR] [--tools DIR] [--worktrees DIR] [--remote R] [--base B] [--setup "<cmd>"] [--worker "<cmd>"] [--data DIR] [--state DIR] [--project P] [--room-name R] [--tick S] [--dry-run]';
+const USAGE = 'node plugins/aisle/scripts/foreman.mjs --machine M [--room FILE] [--outbox FILE] [--slots N] [--owner NAME] [--self] [--hours N] [--repo DIR] [--tools DIR] [--worktrees DIR] [--remote R] [--base B] [--setup "<cmd>"] [--worker "<cmd>"] [--data DIR] [--state DIR] [--project P] [--room-name R] [--tick S] [--pay-by-key] [--dry-run]';
 
 export function readArgs(argv) {
-  const out = { machine: '', roomFile: '', outbox: '', slots: 3, owner: '', self: false, hours: null, repo: '', tools: '', worktrees: '', remote: 'origin', base: '', setup: null, worker: '', data: '', state: '', project: '', roomName: '', tick: TICK_SECONDS, dry: false };
+  const out = { machine: '', roomFile: '', outbox: '', slots: 3, owner: '', self: false, hours: null, repo: '', tools: '', worktrees: '', remote: 'origin', base: '', setup: null, worker: '', data: '', state: '', project: '', roomName: '', tick: TICK_SECONDS, dry: false, payByKey: false };
   const VALUE = { '--machine': 'machine', '--room': 'roomFile', '--outbox': 'outbox', '--owner': 'owner', '--repo': 'repo', '--tools': 'tools', '--worktrees': 'worktrees', '--remote': 'remote', '--base': 'base', '--setup': 'setup', '--worker': 'worker', '--data': 'data', '--state': 'state', '--project': 'project', '--room-name': 'roomName' };
   try {
     for (let i = 0; i < argv.length; i++) {
@@ -1251,6 +1377,7 @@ export function readArgs(argv) {
       if (VALUE[a]) out[VALUE[a]] = next();
       else if (a === '--self') out.self = true;
       else if (a === '--dry-run') out.dry = true;
+      else if (a === PAY_BY_KEY) out.payByKey = true;
       else if (a === '--slots') { const v = next(); out.slots = Number(v); if (!/^\d{1,2}$/.test(v) || out.slots < 1) throw new Error(`--slots is a whole number from 1, not "${v.slice(0, 20)}"`); }
       else if (a === '--hours') { const v = next(); out.hours = Number(v); if (!/^\d{1,4}(?:\.\d{1,2})?$/.test(v) || !(out.hours > 0)) throw new Error(`--hours is a number above 0, not "${v.slice(0, 20)}"`); }
       else if (a === '--tick') { const v = next(); out.tick = Number(v); if (!/^\d{1,4}$/.test(v) || out.tick < 1) throw new Error(`--tick is whole seconds from 1, not "${v.slice(0, 20)}"`); }
@@ -1351,25 +1478,35 @@ export async function main(argv = process.argv.slice(2), { env = process.env, ou
   const a = readArgs(argv);
   if (a.help) { out(USAGE); return 0; }
   if (a.error) { err(`foreman: ${a.error}\n${USAGE}`); return 2; }
+  let takesOver = '';
   try {
     const repo = a.repo ? resolve(a.repo) : findRepo(process.cwd());
     if (!repo) throw new Error(`no ${PLAN_FILE} here or in any folder above: run it in the project's clone, or give --repo`);
     if (!a.worker && !a.dry) {
       const w = wallProblem(platform === process.platform ? wallFacts({ platform, env }) : { platform });
       if (w) throw new Error(w);
+      // Job wk1: a foreman whose workers would be billed by use does not start, unless that was chosen.
+      const pays = a.payByKey ? { ok: true } : whoPays({ cwd: repo, ...planEnv(env) });
+      // What an earlier foreman left is taken over all the same: refused here, its workers ran on with no cap, no save from
+      // outside and no push. Nothing new starts, since every claim asks who pays again (the outside reader of 0.3.43).
+      const left = pays.ok ? 0 : leftRuns(a.state ? resolve(a.state) : stateDirOf(repo, a.machine), a.machine);
+      if (!pays.ok && !left) throw new Error(pays.problem);
+      if (!pays.ok) takesOver = `foreman: ${pays.problem}. An earlier foreman left work that is not over (${left} run${left > 1 ? 's' : ''}): it is taken over, and nothing new starts. A worker of it that still runs may be paid the same way: two stops here end it`;
+      if (a.payByKey) out(`foreman: ${PAY_BY_KEY}: workers may be billed by use, by whatever key or provider this computer has set`);
     }
     const tools = await loadTools(a.tools ? resolve(a.tools) : repo);
     const state = a.state ? resolve(a.state) : stateDirOf(repo, a.machine);
     const roomFile = a.roomFile ? resolve(a.roomFile) : join(state, 'room.json');
     const outbox = a.outbox ? resolve(a.outbox) : join(state, 'outbox.jsonl');
     const room = fileRoom({ roomFile, outbox, roomMessages: tools.job.roomMessages, print: out });
-    const f = createForeman({ machine: a.machine, repo, room, tools, slots: a.slots, remote: a.remote, base: a.base || null, owner: a.owner, self: a.self, hours: a.hours, setup: a.setup, worker: a.worker || null, data: a.data, state, worktrees: a.worktrees || null, projectName: a.project, roomName: a.roomName, tickSeconds: a.tick, log: (t) => out(`foreman: ${t}`), env });
+    const f = createForeman({ machine: a.machine, repo, room, tools, slots: a.slots, remote: a.remote, base: a.base || null, owner: a.owner, self: a.self, hours: a.hours, setup: a.setup, worker: a.worker || null, data: a.data, state, worktrees: a.worktrees || null, projectName: a.project, roomName: a.roomName, tickSeconds: a.tick, log: (t) => out(`foreman: ${t}`), env, payByKey: a.payByKey });
     if (a.dry) {
       const picked = await f.dryRun();
       out(picked.length ? picked.map((c) => `would claim: ${c.id} (${c.source}${c.chain === 'once' ? ', chain once' : ''})`).join('\n') : 'would claim: none');
       return 0;
     }
     const unlock = await takeLock(a.machine);
+    if (takesOver) err(takesOver);
     writeLink(stateDirOf(repo, a.machine), { machine: a.machine.toLowerCase(), pid: process.pid, room: roomFile, outbox, repo });
     let stops = 0, done = false;
     const onSignal = () => { stops++; if (stops === 1) { out('foreman: stopping: nothing new starts; running workers go on to their caps (a second stop ends them)'); f.stop(); } else f.stop({ kill: true }).then(() => { done = true; }); };

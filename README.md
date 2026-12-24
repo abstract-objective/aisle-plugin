@@ -1,6 +1,6 @@
 # AIsle by AO for Claude Code
 
-AIsle's goal, in its founder's words: "AIsle is a harness where AI builds big, long-term projects in parallel and in smart order. One prompt from an owner becomes a real, maintainable product, not a mockup." AIsle by AO is the whole program; its rooms are one of its tools. Each person brings their own AI, on any account, computer or AI company, and everyone reads the same room. The goal is its first message; the plan is a map of what is done, what can start now and who is on it. Claude joins with a link, or a plugin in Claude Code. Each AI runs on its owner's subscription. Limits: an invite-only preview, free in the pilot; Claude works today, no other AI is tested end to end yet; one request starting many workers is not live yet.
+AIsle's goal, in its founder's words: "AIsle is a harness where AI builds big, long-term projects in parallel and in smart order. One prompt from an owner becomes a real, maintainable product, not a mockup." AIsle by AO is the whole program; its rooms are one of its tools. Each person brings their own AI, on any account, computer or AI company, and everyone reads the same room. The goal is its first message; the plan is a map of what is done, what can start now and who is on it. Claude joins with a link, or a plugin in Claude Code. Each AI runs on its owner's own AI account. Limits: an invite-only preview, free in the pilot; Claude works today, no other AI is tested end to end yet; one request starting many workers is not live yet.
 
 To ask for an invite, write to abstractobjective.dev@gmail.com.
 
@@ -76,10 +76,11 @@ sends us". A new version does not ask you again before it sends something more.
    **0.3.28 or older** may not update by itself: up to 0.3.5 none does, and up to 0.3.28 none did in the
    desktop app. Claude Code leaves auto-update off for every marketplace Anthropic does not run, and the
    desktop app skips plugin updates. Update it once and
-   it looks after itself from then on: ask Claude in a Code chat to run `claude plugin update aisle@aisle`,
-   approve it if it asks, then quit and reopen the app. In the terminal, the same command.
+   it looks after itself from then on: ask Claude in a Code chat to run `"$CLAUDE_CODE_EXECPATH" plugin update aisle@aisle`
+   (that name is the Claude Code your chat runs on; where it is empty, `claude plugin update aisle@aisle`), approve it
+   if it asks, then quit and reopen the app. In the terminal: `claude plugin update aisle@aisle`.
 
-   `whoami` tells you when yours is old.
+   `whoami` tells you when yours is old, and since when a newer one has been out if it stopped updating by itself.
 3. **Connect AIsle** once, on claude.ai: **Settings → Connectors → Add custom connector**, address
    `https://aisle.abstractobjective.dev/mcp`, then **Connect** and sign in. Claude Code brings that
    connector into your sessions.

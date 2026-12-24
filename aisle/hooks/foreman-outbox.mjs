@@ -25,11 +25,12 @@
 // sends a credential, and nothing reaches the network.
 //
 // Usage limits are never a reason here to hold a line or a wake: a line waits only for a chat to post it.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, readdirSync, statSync, rmSync, appendFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, readdirSync, statSync, unlinkSync, rmdirSync, appendFileSync } from 'node:fs';
 import { join, dirname, resolve, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { ROOM_SAYS } from '../scripts/who-pays.mjs';
 
 export const LINK_FILE = 'link.json';
 /** A Claim: older than this is never posted: the foreman drops an unseen claim at 10 minutes (foreman.mjs VOID_MINUTES). */
@@ -49,8 +50,16 @@ export const ROOM_KEEP = 2000;
 export const POLL_MS = 2000;
 /** The listener writes its beat at every poll (listen.sh heartbeat); one this old means nothing listens in the chat. */
 export const BEAT_STALE_MINUTES = 15;
-/** The foreman's own lines (aisle/WORKER.md's forms): no other text is ever relayed to a chat as a line to post. */
+/** The foreman's own lines (aisle/WORKER.md's forms): no other text but these and PAYS_FORM's is ever relayed to a chat as a line to post. */
 export const LINE_FORM = /^(Slots|Claim|Running|Done|Stalled): [A-Za-z0-9][A-Za-z0-9._:#+ -]{0,200}$/;
+/**
+ * What the foreman says to a person of who pays (job wk1, foreman.mjs sayPaid): the one sentence that tells why nothing
+ * starts, which nobody sees at night on its screen. Those sentences word for word, open only at a setting's name, a file, a
+ * provider and a time: any program that may write in the clone's .git could put a line of its own there, for this chat to read.
+ */
+export const PAYS_FORM = new RegExp(`^Foreman [A-Za-z0-9][A-Za-z0-9._-]{0,31}: (?:${ROOM_SAYS.join('|')})$`);
+/** It is offered this long, and one that names a time only until then: the foreman asks again before each job. */
+export const PAYS_POST_HOURS = 12;
 const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -210,6 +219,7 @@ export function postedMarks(file) {
 }
 
 const keyOf = (text) => {
+  if (PAYS_FORM.test(text)) return 'Foreman';
   const m = /^(Running|Slots): (\S+)/.exec(text);
   return !m ? '' : m[1] === 'Slots' ? 'Slots' : `Running ${m[2]}`;
 };
@@ -217,15 +227,21 @@ const keyOf = (text) => {
 /**
  * The lines a chat should post now, in order: not posted, in the foreman's own forms, and still worth saying. A Claim:
  * only within CLAIM_POST_MINUTES (a later one would hold the job with no worker); a Running: only its job's newest, within
- * RUNNING_POST_MINUTES; a Slots: only the newest, and only while its foreman runs (live); a Done: or Stalled: for days.
+ * RUNNING_POST_MINUTES; a Slots: only the newest, and only while its foreman runs (live); a Done: or Stalled: for days. Of
+ * the sentences that say why no worker starts, only the newest, for PAYS_POST_HOURS.
  */
 export function pendingLines(entries, marks, { now = Date.now(), live = true } = {}) {
   const newest = new Map();
   for (const e of entries) { const k = keyOf(e.text); if (k) newest.set(k, e.n); }
   return entries.filter((e) => {
-    if (marks.has(e.n) || !LINE_FORM.test(e.text)) return false;
-    const word = e.text.slice(0, e.text.indexOf(':'));
+    if (marks.has(e.n)) return false;
     const age = now - e.at;
+    if (PAYS_FORM.test(e.text)) {
+      const until = / until (\d{4}-\d\d-\d\d) (\d\d:\d\d)Z/.exec(e.text);
+      return newest.get('Foreman') === e.n && age < PAYS_POST_HOURS * 60 * MIN && !(until && Date.parse(`${until[1]}T${until[2]}:00Z`) <= now);
+    }
+    if (!LINE_FORM.test(e.text)) return false;
+    const word = e.text.slice(0, e.text.indexOf(':'));
     if (word === 'Claim') return age < CLAIM_POST_MINUTES * MIN;
     if (word === 'Running') return age < RUNNING_POST_MINUTES * MIN && newest.get(keyOf(e.text)) === e.n;
     if (word === 'Slots') return live && newest.get('Slots') === e.n;
@@ -291,6 +307,20 @@ export function readRoom(file) {
   return { v: 1, through: int(j.through), from: int(j.from), latest: int(j.latest), messages: j.messages.filter((m) => Number.isInteger(m?.seq)) };
 }
 
+/**
+ * Files and locks go by unlinkSync and rmdirSync, never by rmSync (job su5): on Windows, rmSync of Node 24.12.0 reports no error
+ * and leaves the thing in place when its path has a letter outside plain ASCII. In a home folder named José every lock then
+ * stayed, and the next hook waited its 5 seconds and did nothing (measured on such a Node, 2026-12-23; 24.17.0 has it repaired).
+ */
+const unlinkIfThere = (file) => { try { unlinkSync(file); } catch (e) { if (e?.code !== 'ENOENT') throw e; } };
+/** A lock folder with what is in it: its owner file. */
+const removeLock = (lock) => {
+  try {
+    for (const name of readdirSync(lock)) unlinkIfThere(join(lock, name));
+    rmdirSync(lock);
+  } catch (e) { if (e?.code !== 'ENOENT') throw e; }
+};
+
 /** Written whole and then renamed, so the foreman reads the file before or after, never half of it. */
 export function writeRoom(file, room) {
   mkdirSync(dirname(file), { recursive: true });
@@ -299,7 +329,7 @@ export function writeRoom(file, room) {
   for (let i = 0; ; i++) {
     try { renameSync(tmp, file); return; } catch (e) {
       // Windows: the foreman may hold the file open for a moment.
-      if (i >= 20) { rmSync(tmp, { force: true }); throw e; }
+      if (i >= 20) { unlinkIfThere(tmp); throw e; }
       pause(50);
     }
   }
@@ -452,7 +482,7 @@ export function withLock(file, fn, { tries = LOCK_TRIES, waitMs = 50, staleMs = 
       // code but EEXIST: no folder for it, and nothing this hook can write there either.
       if (e?.code === 'EPERM' || e?.code === 'EACCES') { if (++denied >= DENIED_TRIES) break; }
       else if (e?.code !== 'EEXIST') return null;
-      try { if (Date.now() - statSync(lock).mtimeMs > staleMs) rmSync(lock, { recursive: true, force: true }); } catch { /* gone */ }
+      try { if (Date.now() - statSync(lock).mtimeMs > staleMs) removeLock(lock); } catch { /* gone */ }
       if (i + 1 < tries) pause(waitMs);
     }
   }
@@ -466,7 +496,7 @@ export function withLock(file, fn, { tries = LOCK_TRIES, waitMs = 50, staleMs = 
     return fn();
   } finally {
     // Signed: removed only while the owner file is still this call's. Unsigned (its write failed): as before, removed.
-    if (!signed || firstLine(owner) === me) rmSync(lock, { recursive: true, force: true });
+    if (!signed || firstLine(owner) === me) removeLock(lock);
   }
 }
 
@@ -592,7 +622,7 @@ let ownMark = null;
 export function dropOwnMark() {
   const m = ownMark;
   ownMark = null;
-  try { if (m && firstLine(m.mark) === m.me) rmSync(m.mark, { force: true }); } catch { /* left for the next watcher */ }
+  try { if (m && firstLine(m.mark) === m.me) unlinkIfThere(m.mark); } catch { /* left for the next watcher */ }
 }
 
 /** The hook's input on stdin, read for at most `ms`: a stdin left open must never hold the hook. */
