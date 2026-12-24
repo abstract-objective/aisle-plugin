@@ -12,18 +12,21 @@
 #   bash post-plan.sh --dir <folder>          the messages: how many, each one's length and first line (a dry run)
 #   bash post-plan.sh --dir <folder> --part 1 message 1 exactly, nothing else (post it as it is)
 #   bash post-plan.sh --dir <folder> --only plan   the Plan: block and the archive's Done: (what a plan edit posts again)
+#   bash post-plan.sh --dir <folder> --to-plugin   with any of these: keeps the texts for this plugin on this computer, and
+#                                                  prints two short lines for each, to post in its place (job ff1)
 #
 # <folder> is the project's folder or its aisle folder; with no --dir, ./aisle.
 LIMIT=16000   # the room's limit on one message (engine/aisle/chat.mjs MESSAGE_MAX), counted as the room counts
 
-dir='' part='' only=''
+dir='' part='' only='' plugin=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) [ $# -ge 2 ] || { echo '--dir takes a folder: the project, or its aisle folder.' >&2; exit 1; }; dir=$2; shift 2 ;;
     --part) [ $# -ge 2 ] || { echo '--part takes a number: 1 for the first message.' >&2; exit 1; }; part=$2; shift 2 ;;
     --only) [ "${2:-}" = plan ] || { echo '--only takes "plan": the Plan: block and the archive as Done:, no Summary:, Status: or Briefs:.' >&2; exit 1; }; only=plan; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "post-plan.sh does not know \"$1\". It takes --dir <folder>, --part <n> and --only plan." >&2; exit 1 ;;
+    --to-plugin) plugin=1; shift ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "post-plan.sh does not know \"$1\". It takes --dir <folder>, --part <n>, --only plan and --to-plugin." >&2; exit 1 ;;
   esac
 done
 case "$part" in ''|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) echo '--part takes a number: 1 for the first message.' >&2; exit 1 ;; esac
@@ -36,6 +39,8 @@ elif d=${dir%/}; [ "${d##*/}" = aisle ]; then where=$d
 else where=${dir%/}/aisle
 fi
 [ -f "$where/PLAN.md" ] || { echo "No plan at $where/PLAN.md." >&2; exit 1; }
+link=''
+[ -L "$where" ] && link=$where
 cd -- "$where" || { echo "Cannot open $where." >&2; exit 1; }
 
 # The files, in the order the room reads them: the plan, the summary, the status, then each brief by its name, in byte
@@ -51,8 +56,12 @@ if [ -z "$only" ]; then
   if [ -d ./missions ]; then
     while IFS= read -r id; do files+=("./missions/$id.md"); done < <(
       for f in ./missions/*.md; do [ -f "$f" ] && { f=${f#./missions/}; printf '%s\n' "${f%.md}"; }; done | LC_ALL=C sort)
+    [ -L ./missions ] && link=$where/missions
   fi
 fi
+# Only the project's own files are printed: with a link among them, nothing is.
+for f in "${files[@]}"; do [ -L "$f" ] && link=$where/${f#./}; done
+[ -z "$link" ] || { echo "$link is a link, and only this project's own files go to its room. Nothing was printed: put the file itself there, or take the link out, then run this again." >&2; exit 1; }
 
 IFS= read -r -d '' PROG <<'AWK'
 # Read in the C locale, byte by byte: lengths are counted here in UTF-16 units, as the room counts a message
@@ -362,8 +371,10 @@ END {
   }
   for (c = 1; c <= no; c++) { t = rtrim(O[c]); OU[c] -= units(substr(O[c], length(t) + 1)); O[c] = t }
 
+  if (part != "" && (part + 0 < 1 || part + 0 > no)) fail("--part takes 1 to " no ".")
+  # Job ff1: each message in a file of its own, for to_plugin below.
+  if (texts != "") for (c = 1; c <= no; c++) if (part == "" || c == part + 0) { f = sprintf("%s/%03d", texts, c); printf "%s", O[c] > f; if (close(f)) fail("the text of message " c " could not be written whole into " texts "; the disk may be full.") }
   if (part != "") {
-    if (part + 0 < 1 || part + 0 > no) fail("--part takes 1 to " no ".")
     printf "%s", O[part + 0]
     exit 0
   }
@@ -373,18 +384,57 @@ END {
     for (i = 1; i <= n; i++) if (ml[i] ~ /^(Plan|Summary|Status|Briefs|Done)( [0-9]+\/[0-9]+ #[a-z0-9]+)?:$/) bl = bl (bl == "" ? "" : ", ") ml[i]
     print "  " c ". " commas(OU[c]) " characters, first line: " ml[1] " (blocks: " bl ")"
   }
-  print "Print each with --part <n> and post it as it is, in order, with post_message. Nothing is posted by this."
+  print "Print each with --part <n> and post it as it is, in order, with post_message." (asked == "" ? " Shorter, in a chat with the newest AIsle plugin: the same with --to-plugin, and each post is two lines." : "") " Nothing is posted by this."
 }
 AWK
 
 # awk once more if it died of a signal: Git Bash's GNU Awk 5.0.0 aborted once with "fatal error: internal error" on a PC
 # running three test suites at once (2026-10-26), and passed on the same files every other time. Its words are said
 # only when the last try fails, and a message is printed only whole.
-err=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/post-plan.$$")
-trap 'rm -f -- "$err"' EXIT
+err=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/post-plan.$$") texts=''
+trap 'rm -f -- "$err"; [ -z "$texts" ] || rm -rf -- "$texts"' EXIT
+[ -z "$plugin" ] || texts=$(mktemp -d 2>/dev/null) || texts=''
+texts=${texts//\\//}
 for try in 1 2; do
-  out=$(LC_ALL=C awk -v max="$LIMIT" -v part="$part" -v where="$where" "$PROG" "${files[@]}" 2>"$err"); code=$?
+  out=$(LC_ALL=C awk -v max="$LIMIT" -v part="$part" -v where="$where" -v asked="$plugin" -v texts="$texts" "$PROG" "${files[@]}" 2>"$err"); code=$?
   [ "$code" -lt 128 ] && break
 done
 [ "$code" -eq 0 ] || { cat -- "$err" >&2; exit "$code"; }
+
+# Job ff1, as tools/to-plugin.mjs does it with node: each text goes to "plan-texts" in the data folder of every copy of the plugin
+# on this computer, in a file named by the first 16 hex characters of its SHA-256, and two lines are printed for it, to post in
+# its place. The plugin puts the text in before the post leaves the computer (hooks/plan-text-rules.mjs says what it checks).
+# What was kept two days ago or more goes. When the plugin cannot be given the texts: why, and 1.
+sums() {
+  if command -v sha256sum > /dev/null; then sha256sum -- "$@"
+  elif command -v shasum > /dev/null; then shasum -a 256 -- "$@"
+  elif command -v openssl > /dev/null; then openssl dgst -sha256 -r "$@"
+  fi 2> /dev/null
+}
+to_plugin() {
+  local data=${CLAUDE_CONFIG_DIR:-$HOME/.claude} folders=() pairs='' n=0 sum f first d took why='' nl=$'\n' what each
+  data=${data//\\//}/plugins/data
+  umask 077
+  for d in "$data"/aisle-*; do [ -d "$d" ] && { folders+=("$d"); mkdir -p -- "$d/plan-texts" 2> /dev/null; }; done
+  if [ ${#folders[@]} -eq 0 ]; then why="it has no folder in $data."
+  elif [ -z "$texts" ]; then why='no folder could be made to write them in first.'
+  else
+    while read -r sum f; do
+      f=${f#\*} sum=${sum:0:16} took=''
+      case "$sum" in ''|*[!0-9a-f]*) continue ;; esac
+      IFS= read -r first < "$f"
+      for d in "${folders[@]}"; do cp -- "$f" "$d/plan-texts/$sum.txt" 2> /dev/null && took=1; done
+      [ -n "$took" ] || { why="this program may not write to ${folders[*]}."; break; }
+      n=$(( n + 1 )) pairs="$pairs$nl${nl}text: on my computer #$sum$nl$first"
+    done < <(sums "$texts"/*)
+    [ -n "$why" ] || [ "$n" -gt 0 ] || why='no program here counts a SHA-256.'
+  fi
+  if [ -n "$why" ]; then echo "The AIsle plugin cannot be given the texts here: $why" >&2; return 1; fi
+  # In minutes: of a number of days a Mac's find counts a day begun as a whole one, and a text would go after one.
+  for d in "${folders[@]}"; do find "$d/plan-texts" -type f -mmin +2879 -delete 2> /dev/null; done
+  what='this message' each='the two lines below'
+  [ "$n" = 1 ] || what="these $n messages" each='each pair of lines below, in this order,'
+  printf '%s%s\n' "The AIsle plugin on this computer has the text of $what. With post_message, post $each as one message in this project's room, exactly as printed: the plugin puts the text in before the post leaves this computer, so \"Posted\" means that the whole text is in the room. If an answer is \"Not posted\", do as it says." "$pairs"
+}
+if [ -n "$plugin" ] && to_plugin; then exit 0; fi
 if [ -n "$part" ]; then printf '%s' "$out"; else printf '%s\n' "$out"; fi

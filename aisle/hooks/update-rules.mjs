@@ -101,10 +101,13 @@ export async function newestAppCopy(fs, env) {
   return best?.exe ?? null;
 }
 
-/** The first `claude` (Windows: `claude.exe`) in a folder of `path`, the PATH, or null. At most 64 folders are looked in. */
+/**
+ * The first `claude` (Windows: `claude.exe`) in a folder of `path`, the PATH, or null. At most 64 folders are looked in, and
+ * only those named in full: a relative one ("./node_modules/.bin") is the opened project's, not where Claude Code lives.
+ */
 export async function claudeOnPath(fs, { path, windows } = {}) {
   const name = windows ? 'claude.exe' : 'claude';
-  const folders = String(path ?? '').split(windows ? ';' : ':').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean).slice(0, 64);
+  const folders = String(path ?? '').split(windows ? ';' : ':').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter((d) => (windows ? /^(?:[a-z]:[\\/]|[\\/]{2})/i : /^\//).test(d)).slice(0, 64);
   for (const d of folders) {
     const exe = `${windows ? slashed(d) : d.replace(/\/+$/, '')}/${name}`;
     try { if (await fs.exists(exe)) return exe; } catch { /* the next folder */ }

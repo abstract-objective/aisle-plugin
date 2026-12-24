@@ -13,7 +13,8 @@
 //                         post (default: outbox.jsonl in the state folder). The foreman is not a room client (T16): it
 //                         holds no AIsle key, and every line it wants posted is also printed as "post: <line>"
 //     --slots N           workers at once (default 3; never above aisle/GATE.md's "workers per machine")
-//     --owner NAME        the folder owner's person: only their Send: lines start jobs (D74), never an assistant's
+//     --owner NAME        the folder owner's person: only their Send: lines start jobs (D74), never an assistant's, and
+//                         only those the room marks [your user] for this computer's own chat: a name alone starts nothing
 //     --self              also take the next job itself when nothing sent waits (D167, aisle/WORKER.md "When nothing is
 //                         sent"), as `node tools/job.mjs next` gives it; its Claim: ends with "self"
 //     --hours N           with --self: skip a job whose hours: is over N (job cl13)
@@ -237,15 +238,17 @@ export const fromAssistant = (m) => m?.agent === true || m?.authorKind === 'agen
 
 /**
  * The newest Send: line from the folder owner's own person (D74: never an assistant) → { seq, at, jobs: [{ id, chain }] }
- * or null. A token is "<job>" or "<job>:once" / "<job>:every" (the arm a batch drew, aisle/runs/DRAW.md rule 4).
+ * or null. Their own as the room marks it for this computer's chat ([your user]), and under their name; with `own` false,
+ * under their name alone, for a note. A token is "<job>" or "<job>:once" / "<job>:every" (the arm a batch drew,
+ * aisle/runs/DRAW.md rule 4).
  */
-export function sendOf(messages, owner) {
+export function sendOf(messages, owner, own = true) {
   const who = String(owner || '').trim().toLowerCase();
   if (!who) return null;
   let found = null;
   const list = Array.isArray(messages) ? messages : [];
   for (const m of list) {
-    if (fromAssistant(m)) continue;
+    if (fromAssistant(m) || (own && m?.own !== true)) continue;
     if (String(m?.author ?? m?.authorName ?? '').trim().toLowerCase() !== who) continue;
     for (const line of String(m?.body ?? m?.text ?? '').split(/\r?\n/)) {
       const s = /^\s*Send:\s+(.+?)\s*$/.exec(line);
@@ -350,7 +353,7 @@ export const paidRunningLine = (job, machine, ms) => `${runningLine(job, machine
 
 /** Around you: the other jobs the room shows running in the last 20 minutes (their Running: lines), as job@machine. */
 export function aroundYou(lines, now, job) {
-  return [...new Set((lines || []).filter((c) => c.word === 'Running' && c.machine && now - c.at < 20 * MIN && c.job !== job).map((c) => `${c.job}@${c.machine}`))];
+  return [...new Set((lines || []).filter((c) => c.word === 'Running' && c.machine && JOB_ID.test(c.job) && now - c.at < 20 * MIN && c.job !== job).map((c) => `${c.job}@${c.machine}`))];
 }
 const localHHMM = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
@@ -407,7 +410,8 @@ export function authorName(s) {
 
 /**
  * The room file → its messages (job.mjs roomMessages), each from read_chat's text also marked agent: true when its
- * header says "(agent)", which roomMessages drops: a Send: counts only from a person; its author is the name alone.
+ * header says "(agent)", and own: true when it says "[your user]", which roomMessages drops: a Send: counts only from
+ * this computer's own person; its author is the name alone.
  * The file the plugin keeps (hooks/foreman-outbox.mjs: { v, through, from, messages }) gives `through` on the array: the
  * #seq up to which it holds the room whole (null: no stretch yet), and `from`, the #seq that stretch starts at (job
  * cl6c). Any other form has neither, and is taken as whole.
@@ -425,12 +429,13 @@ export function readRoomFile(raw, roomMessages) {
     }
     return messages;
   }
-  const agents = new Set();
+  const agents = new Set(), own = new Set();
   for (const line of text.split(/\r?\n/)) {
     const h = /^#(\d+) (.*) · \d{4}-\d{2}-\d{2} \d{2}:\d{2}Z:\s*$/.exec(line);
     if (h && /\(agent\)(?:\s*\[[^\]]*\])*\s*$/.test(h[2])) agents.add(Number(h[1]));
+    if (h && h[2].endsWith(' [your user]')) own.add(Number(h[1]));
   }
-  return messages.map((m) => ({ ...m, author: authorName(m.author), ...(agents.has(Number(m.seq)) ? { agent: true } : {}) }));
+  return messages.map((m) => ({ ...m, author: authorName(m.author), ...(agents.has(Number(m.seq)) ? { agent: true } : {}), ...(own.has(Number(m.seq)) ? { own: true } : {}) }));
 }
 
 /**
@@ -1048,6 +1053,8 @@ export function createForeman(opts) {
     }
     const cands = [];
     const send = sendOf(messages, owner);
+    const named = sendOf(messages, owner, false);
+    if (named && named.seq !== (send?.seq ?? null)) note(`the Send: of #${named.seq ?? '?'} is under ${owner}'s name, but the room does not mark it as this computer's own user's: not taken (if it is yours, post it once more: one read by an older plugin has no mark)`);
     if (send) {
       const sent = new Map(send.jobs.map((j) => [j.id, j.chain]));
       for (const id of t.ids) {

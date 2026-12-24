@@ -17,8 +17,9 @@
 // model writes plainly, not one built to hide (acting-shell.mjs). Code run inline by an interpreter (`node -e`, `python -c`)
 // is not read as commands; a script written by an earlier step and then run (`sh file`, `bash file`, `sh < file`) is not
 // read; a program named through a variable or a substitution (`g=git; $g push`, `git $(echo push)`) is not followed; nor
-// `xargs` fed from a pipe, nor PowerShell's `Start-Process`. These are kept only by the words the model reads (the Acting
-// line and the skill), not by this code.
+// `xargs` fed from a pipe, nor PowerShell's `Start-Process`; a `git checkout` of one name counts as a file only when the
+// name looks like one ("src/app.js", not "src/app"). These are kept only by the words the model reads (the Acting line and
+// the skill), not by this code.
 // Other apps (the a12 release reader's B2): in a woken turn every connector tool that is not AIsle's is refused unless
 // its name reads as a read (read, get, list, search, find and the like; a browser's screenshot or zoom), so an email sent,
 // a page clicked or a page published waits; so do a WebFetch whose address carries a query or a fragment, a phone notice
@@ -32,7 +33,7 @@
 // fixed forms, or asks for one read_chat by number, and no room message's words; but the messages that read_chat returns
 // reach that turn, where only the Acting line's words keep the never list. (Marking it would refuse the foreman's own
 // Send: post; test/acting-plugin.test.mjs pins this paragraph and the wake text.)
-import { shellCommands, progName, gitSub, positional, pushIn, readWords, secretFileKind, diffSecretHits, gitNamesNpmrc, KEY_SHAPE, cut } from './acting-shell.mjs';
+import { shellCommands, progName, gitSub, positional, pushIn, readWords, secretFileKind, diffSecretHits, gitNamesNpmrc, KEY_SHAPE, SHELLS, cut } from './acting-shell.mjs';
 
 /** The plugin's own files for the mode, by the start of their names. */
 export const ACTS_FILE = 'aisle-acts';
@@ -123,11 +124,14 @@ const isMine = (p) => MINE.test(String(p ?? '').replace(/["']/g, '').replace(/[\
 const MINE_AS_FOLDER = new RegExp(`(^|[\\\\/])(${ACTS_FILE}|${ACTS_ASKED_FILE}|${WOKE_PREFIX}[A-Za-z0-9_-]*|${ACT_YES_PREFIX}[A-Za-z0-9_-]*)[\\\\/]`, 'i');
 const isMineOrIn = (p) => isMine(p) || MINE_AS_FOLDER.test(String(p ?? '').replace(/["']/g, ''));
 
+/** The tools that run a shell command. Monitor's runs as Bash's does. */
+const SHELL_TOOLS = /^(Bash|PowerShell|Monitor)$/;
+
 /** A tool call that would write one of the plugin's own files for the mode → its refusal, else null. Woken or not. */
 export function armingWrite(tool, input = {}) {
   const say = () => ({ decision: 'deny', message: 'AIsle (D118): the files that say whether this folder acts on its own, and whether this chat was woken, are the AIsle plugin\'s alone: only your user\'s own click and the plugin write them.' });
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool)) return isMine(input.file_path ?? input.notebook_path) ? say() : null;
-  if (tool !== 'Bash' && tool !== 'PowerShell') return null;
+  if (!SHELL_TOOLS.test(tool)) return null;
   for (const w of shellCommands(input.command, { powershell: tool === 'PowerShell' })) {
     if ((w.out ?? []).some(isMine)) return say();
     if (WRITERS.has(progName(w[0])) && w.slice(1).some(isMineOrIn)) return say();
@@ -137,20 +141,46 @@ export function armingWrite(tool, input = {}) {
 
 // ---- what a woken turn never does ------------------------------------------------------------------------------------
 
-const INSTALLS = {
-  npm: /^(i|in|ins|inst|insta|instal|install|isnt|isntall|add|ci|update|up|upgrade|exec|x|link|rebuild)$/,
-  pnpm: /^(i|install|add|update|up|upgrade|dlx|exec|link|rebuild)$/,
-  yarn: /^(|add|install|upgrade|up|dlx|global|link)$/,
-  bun: /^(i|install|add|update|x|link)$/,
-  pip: /^(install|download)$/, pip3: /^(install|download)$/, pipx: /./, uv: /^(add|pip|tool|sync)$/, poetry: /^(add|install|update)$/,
+/** Each installer's verbs that add or update something. A Map, so a word that is no installer's name finds nothing. */
+const INSTALLS = new Map(Object.entries({
+  npm: /^(i|in|ins|inst|insta|instal|install|isnt|isntall|add|ci|cit|it|install-test|install-ci-test|clean-install|update|up|upgrade|dedupe|ddp|exec|x|create|link|rebuild)$/,
+  pnpm: /^(i|install|add|update|up|upgrade|dlx|exec|create|link|rebuild)$/,
+  yarn: /^(|add|install|upgrade|up|dlx|create|global|link)$/,
+  bun: /^(i|install|add|a|update|x|create|c|link)$/,
+  pip: /^(install|download)$/, pipx: /./, uv: /^(add|pip|tool|sync)$/, poetry: /^(add|install|update)$/,
+  conda: /^(install|create|update|upgrade)$/, mamba: /^(install|create|update|upgrade)$/, micromamba: /^(install|create|update|upgrade)$/,
   cargo: /^(add|install|update)$/, go: /^(get|install)$/, gem: /^(install|update)$/, bundle: /^(install|add|update)$/,
   brew: /^(install|upgrade|reinstall|tap)$/, winget: /^(install|upgrade|import)$/, choco: /^(install|upgrade)$/, scoop: /^(install|update)$/,
   apt: /^(install|upgrade|full-upgrade)$/, 'apt-get': /^(install|upgrade|dist-upgrade)$/, dnf: /^(install|upgrade)$/, yum: /^(install|update)$/,
+  apk: /^(add|upgrade)$/, zypper: /^(install|in|update|up|dist-upgrade|dup)$/, snap: /^(install|refresh)$/,
   composer: /^(require|install|update)$/, dotnet: /^(add|tool)$/, nuget: /^install$/, deno: /^(install|add)$/, mvn: /^install$/,
-};
+}));
+/** Installs whose verb is two words: "npm audit fix", "npm init vite", "yarn workspace web add", "conda env create". */
+const INSTALL_LINE = /^(npm audit fix|(npm|pnpm|bun) init [^ ]+|yarn workspace [^ ]+ (add|install|upgrade|up|dlx|link)|(conda|mamba|micromamba) env (create|update))( |$)/;
+/** The options of these programs that take the next word as their value and may stand before the verb. */
+const VALUE_OPTIONS = /^(--(prefix|dir|cwd|workspace|filter|filter-prod|registry|cache|cache-dir|cache-folder|userconfig|loglevel|reporter|directory|project|proxy|timeout|config|store-dir|repository)|-[CFXot])$/;
+/** Pacman's options that install or update: -S, -Sy, -Syu, -U; not -Ss, -Si and the others that only show. */
+const PACMAN_INSTALL = /^-(S(?![a-z]*[silgp])|U)[a-z]*$|^--(sync|upgrade)$/;
+const INSTALL_CMDLET = /^(install|update)-(module|package|script|psresource)$/;
 const RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'uvx']);
 /** python -m pip install, -m ensurepip: pip's installs by way of the interpreter. */
 const PYTHONS = /^(python|python3|python3\.\d+|py|pypy3?)$/;
+
+/** What an installer's command adds or updates, in a few words, or ''. An option before the verb is read both with a value and without. */
+function installOf(prog, rest) {
+  const name = /^pip[\d.]+$/.test(prog) ? 'pip' : prog;
+  let i = 0;
+  while (i < rest.length && /^[-+]/.test(rest[i])) i += VALUE_OPTIONS.test(rest[i]) || (name === 'npm' && rest[i] === '-w') ? 2 : 1;
+  for (const words of [positional(rest), positional(rest.slice(i))]) {
+    const verbs = words.map((a) => a.toLowerCase());
+    if (INSTALLS.get(name)?.test(verbs[0] ?? '')) return [prog, verbs[0]].filter(Boolean).join(' ');
+    if (INSTALL_LINE.test([name, ...verbs].join(' '))) return [prog, ...verbs.slice(0, 3)].join(' ');
+  }
+  if (name === 'uv' && rest.includes('run') && rest.some((a) => /^--with(-editable|-requirements)?(=|$)/.test(a))) return 'uv run --with';
+  if (name === 'corepack' && rest.length) return installOf(progName(rest[0]), rest.slice(1)) || (/^(enable|install|prepare|use|up)$/.test(rest[0]) ? `corepack ${rest[0]}` : '');
+  if (/^(pacman|yay|paru)$/.test(name) && rest.some((a) => PACMAN_INSTALL.test(a))) return `${name}, installing`;
+  return INSTALL_CMDLET.test(name) ? name : '';
+}
 /** PowerShell takes any start of a parameter's name: -Rec is -Recurse. */
 const RECURSE = /^(-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$?true)?|--recursive|\/s)$/i;
 const SESSION_TOOLS = /^(mcp__ccd_session__(start_session|hand_off_to_session|move_to_cloud)|mcp__ccd_session_mgmt__(send_message|set_session_permission_mode|set_remote_control)|RemoteTrigger|CronCreate|ScheduleWakeup|Workflow|mcp__scheduled-tasks__(create|update|run)_scheduled_task)$/;
@@ -186,7 +216,49 @@ const REMOTES = new Set(['ssh', 'scp', 'sftp', 'rsync', 'mosh', 'plink', 'pscp']
 const CLAUDE_CONFIG = (p) => /(^|[\\/])\.claude[\\/]settings(\.local)?\.json$|(^|[\\/])\.claude\.json$|(^|[\\/])\.mcp\.json$/i.test(String(p ?? ''));
 const PIPED_RUN = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|\n]*\|\s*(sudo\s+)?(sh|bash|zsh|dash|ksh|pwsh|powershell|iex|invoke-expression|python3?|node|perl|ruby)\b/i;
 const EVAL_DOWNLOAD = /\b(iex|invoke-expression)\b[\s\S]*\b(downloadstring|iwr|irm|invoke-webrequest|invoke-restmethod|net\.webclient)\b|\b(bash|sh)\s+(-c\s+)?["']?\$\(\s*(curl|wget)\b|\b(bash|sh)\s+<\s*\(\s*(curl|wget)\b/i;
-/** A secret in a text that would go to the room: an AIsle key, a common vendor token, a private key. */
+/** Programs that fetch an address, and PowerShell's own calls that do. */
+const DOWNLOADERS = new Set(['curl', 'wget', 'wget2', 'aria2c', 'iwr', 'irm', 'invoke-webrequest', 'invoke-restmethod']);
+const NET_CALL = /\b(downloadstring|downloaddata|net\.webclient)\b/i;
+/** Interpreters that run what reaches them on their input when the command names no script. */
+const INTERPRETERS = /^(python[\d.]*|py|pypy3?|node|perl|ruby|php)$/;
+/** A script's name that stands for the input itself. */
+const INPUT = /^(-|\/dev\/(stdin|fd\/\d+)|\/proc\/self\/fd\/\d+)$/;
+/** A text run as commands whose own first word, or the first after a ";", is a substitution or a variable: bash -c "$(...)". */
+const RUNS_A_VALUE = /(^|[;&|(\n])\s{0,99}["']?(\$\(|`|\$\{?[A-Za-z_]\w*\}?(?=["'\s;&|)]|$))/;
+
+/** Whether a command fetches an address; "$x = irm ..." too. */
+const fetches = (w) => DOWNLOADERS.has(progName(/^\$/.test(w[0]) && w[1] === '=' ? w[2] : w[0]));
+
+/**
+ * Whether a command runs a text the line does not show: a shell or an interpreter with no script file, eval, "." with no
+ * file, iex. One whose script stands in the command itself ("bash <<'EOF'") reads that.
+ */
+function runsWhatItGets(w) {
+  const prog = progName(w[0]);
+  const rest = w.slice(1);
+  if (prog === 'eval' || prog === 'iex' || prog === 'invoke-expression' || /^\[scriptblock\]::create$/i.test(w[0])) return true;
+  if (w.here || w.in?.length) return false;
+  if (prog === '.' || prog === 'source') return !rest.length || INPUT.test(rest[0]);
+  if (prog === 'powershell' || prog === 'pwsh') return rest.includes('-') || !rest.length;
+  if (prog === 'bun' || prog === 'deno') return rest[0] === 'run' && rest.slice(1).includes('-');
+  if (INTERPRETERS.test(prog)) {
+    const script = rest.find((a) => a === '-' || !a.startsWith('-'));
+    return script !== undefined ? INPUT.test(script) : rest.every((a) => /^-[a-zA-Z]+$/.test(a) && !/[cehmnpEvV]/.test(a));
+  }
+  if (!SHELLS.has(prog) && prog !== 'fish' && prog !== 'ash') return false;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (/^-[a-z]*c[a-z]*$/i.test(a)) return !(rest[i + 1] ?? '').trim() || RUNS_A_VALUE.test(rest[i + 1]);
+    if (/^-[a-z]*s[a-z]*$/i.test(a)) return true;
+    if (/^[-+][a-z]*o$/i.test(a) || /^--(rcfile|init-file)$/.test(a)) { i++; continue; }
+    if (a === '-' || !/^[-+]/.test(a)) return INPUT.test(a);
+  }
+  return true;
+}
+
+/** Whether a command line runs what it downloads, whatever stands between the two (sudo -E, env X=1, tee, a broken line). */
+const runsADownload = (command, cmds) => (cmds.some(fetches) || NET_CALL.test(command)) && cmds.some(runsWhatItGets);
+
 /** Programs that read the files they name, for "name the file in full" (a pattern or a substitution names no file). */
 const READERS = new Set(['cat', 'tac', 'type', 'more', 'less', 'head', 'tail', 'bat', 'nl', 'od', 'xxd', 'hexdump', 'strings', 'base64', 'get-content', 'gc',
   'cp', 'copy', 'copy-item', 'cpi', 'sed', 'awk', 'source', '.', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'findstr', 'select-string', 'sls']);
@@ -201,7 +273,11 @@ const NAMES_MINE = new RegExp(`${ACTS_FILE}|${WOKE_PREFIX}|${ACT_YES_PREFIX}`, '
 /** Commands that only read or list what they name. */
 const PLAIN_READS = new Set(['cat', 'type', 'ls', 'dir', 'test', '[', '[[', 'stat', 'head', 'tail', 'wc', 'grep', 'rg', 'findstr', 'get-content', 'gc',
   'select-string', 'sls', 'get-item', 'gi', 'get-childitem', 'gci', 'test-path']);
+/** A secret in a text that would go to the room: an AIsle key, a common vendor token, a private key. */
 const SECRET_TEXT = [KEY_SHAPE, /\bsk-(ant-|proj-)?[A-Za-z0-9_-]{20,}/, /\bgh[pousr]_[A-Za-z0-9]{30,}/, /\bgithub_pat_[A-Za-z0-9_]{30,}/, /\bAKIA[0-9A-Z]{16}\b/, /\bxox[abprs]-[A-Za-z0-9-]{10,}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/];
+
+/** A word that names a file rather than a branch: "./x", "src/", "*.js", "src/app.js"; not "main", "v1.2" or "1.2.x". */
+const FILE_NAME = /^(\.\.?\/|:)|\/$|[*?]|\.(?!x$)[A-Za-z]\w{0,9}$/;
 
 /** One shell command (gate.mjs's words) → what of it a woken turn never does, or ''. */
 function commandNever(w) {
@@ -212,28 +288,32 @@ function commandNever(w) {
     const { sub, args, before } = gitSub(w);
     const flags = args.map((a) => a.toLowerCase());
     const gp = positional(args).map((a) => a.toLowerCase());
+    // Git takes a long option cut short too: "--amen" is --amend.
+    const long = (name) => flags.some((a) => a.length > 2 && name.startsWith(a.split('=')[0]));
     if (sub === 'push' || sub === 'send-pack' || sub === 'http-push' || (sub === 'subtree' && gp[0] === 'push')) return 'a git push';
     // An alias defined for this one run, or in the repo's own settings, could stand for any of the never list.
     if (before.some((a, k) => (a === '-c' && /^alias\./i.test(before[k + 1] ?? '')) || /^-calias\./i.test(a))) return 'a git alias set for one run';
     if (sub === 'config' && args.some((a) => /^alias\./i.test(a)) && !flags.some((f) => /^(--get|--get-all|--get-regexp|-l|--list)$/.test(f)) && !/^(get|list)$/.test(gp[0] ?? '')) return 'defining a git alias';
     if (sub === 'reset') return 'git reset';
     if (sub === 'clean') return 'git clean';
-    if (sub === 'rebase') return 'a rebase';
+    if (sub === 'rebase' || (sub === 'pull' && (flags.includes('-r') || (long('--rebase') && !flags.includes('--rebase=false')) || before.some((a) => /^(-c)?pull\.rebase=(?!false$)/i.test(a))))) return 'a rebase';
     if (sub === 'filter-branch' || sub === 'filter-repo' || sub === 'replace') return 'a history rewrite';
-    if (sub === 'commit' && flags.includes('--amend')) return 'a history rewrite (commit --amend)';
-    if (sub === 'checkout' && (flags.includes('--') || flags.includes('-f') || flags.includes('--force') || flags.includes('.'))) return 'a checkout that throws away changes';
+    if (sub === 'commit' && long('--amend')) return 'a history rewrite (commit --amend)';
+    if (sub === 'checkout' && (flags.includes('--') || flags.includes('-f') || long('--force') || flags.includes('.'))) return 'a checkout that throws away changes';
     // "git checkout HEAD src/a.js": a commit, then paths, overwrites them; a branch made with -b/-B/--orphan is not that.
     if (sub === 'checkout' && gp.length >= 2 && !flags.some((f) => /^(-b|-B|--orphan|--track|-t)$/.test(f))) return 'a checkout that throws away changes';
-    if (sub === 'restore' && !flags.includes('--staged')) return 'git restore, which throws away changes';
-    if (sub === 'switch' && (flags.includes('-f') || flags.includes('--force') || flags.includes('--discard-changes'))) return 'a forced switch';
-    if (sub === 'branch' && (flags.includes('-d') || flags.includes('--delete'))) return 'deleting a branch';
+    // "git checkout src/a.js" does the same with one name; a new branch's name may look like a file's.
+    if (sub === 'checkout' && FILE_NAME.test(positional(args)[0] ?? '') && !flags.some((f) => /^(-b|--orphan|--track|-t)$/.test(f))) return 'a checkout that throws away changes';
+    if (sub === 'restore' && (!args.some((a) => a === '--staged' || /^-[a-zA-Z]*S/.test(a)) || args.some((a) => /^-[a-zA-Z]*W/.test(a)) || long('--worktree'))) return 'git restore, which throws away changes';
+    if (sub === 'switch' && (flags.includes('-f') || long('--force') || long('--discard-changes'))) return 'a forced switch';
+    if (sub === 'branch' && (flags.includes('-d') || long('--delete'))) return 'deleting a branch';
     if (sub === 'stash' && /^(drop|clear)$/.test(gp[0] ?? '')) return 'dropping a stash';
-    if (sub === 'tag' && (flags.includes('-d') || flags.includes('--delete'))) return 'deleting a tag';
+    if (sub === 'tag' && (flags.includes('-d') || long('--delete'))) return 'deleting a tag';
     if (sub === 'update-ref' && flags.includes('-d')) return 'deleting a ref';
     if (sub === 'reflog' && /^(expire|delete)$/.test(gp[0] ?? '')) return 'expiring the reflog';
-    if (sub === 'gc' && flags.some((f) => f.startsWith('--prune'))) return 'pruning what git could bring back';
-    if (sub === 'worktree' && gp[0] === 'remove' && (flags.includes('-f') || flags.includes('--force'))) return 'a forced worktree remove';
-    if (sub === 'config' && (flags.includes('--global') || flags.includes('--system'))) return 'a change to git\'s settings for the whole computer';
+    if (sub === 'gc' && long('--prune')) return 'pruning what git could bring back';
+    if (sub === 'worktree' && gp[0] === 'remove' && (flags.includes('-f') || long('--force'))) return 'a forced worktree remove';
+    if (sub === 'config' && (long('--global') || long('--system'))) return 'a change to git\'s settings for the whole computer';
     if (sub === 'remote' && /^(add|set-url|remove|rm|rename)$/.test(gp[0] ?? '')) return 'a change to where the repo pushes';
   }
   if (rest.some((a) => a === '--force' || a === '--force-with-lease' || /^--force-with-lease=/.test(a)) && prog === 'git') return 'a forced git command';
@@ -242,10 +322,13 @@ function commandNever(w) {
   if (PYTHONS.test(prog)) {
     const m = rest.findIndex((a) => a === '-m');
     const mod = (rest[m + 1] ?? '').toLowerCase();
-    if (m >= 0 && (mod === 'ensurepip' || (/^pip3?$/.test(mod) && INSTALLS.pip.test(positional(rest.slice(m + 2))[0] ?? '')))) return `python -m ${mod}: adding or updating a dependency`;
+    if (m >= 0 && (mod === 'ensurepip' || (/^pip3?$/.test(mod) && installOf('pip', rest.slice(m + 2))))) return `python -m ${mod}: adding or updating a dependency`;
   }
-  if (INSTALLS[prog]?.test(pos[0] ?? '')) return `${[prog, pos[0]].filter(Boolean).join(' ')}: adding or updating a dependency, or running an install script`;
+  const install = installOf(prog, rest);
+  if (install) return `${install}: adding or updating a dependency, or running an install script`;
   if (RUNNERS.has(prog)) return `${prog}, which downloads a package and runs it`;
+  if (prog === 'go' && pos[0] === 'run' && rest.some((a) => /^[\w-]+(\.[\w-]+)+\/\S*@\S+$/.test(a))) return 'go run of a module by its version, which downloads it and runs it';
+  if (prog === 'deno' && /^(https?|jsr|npm):/.test((/^(run|serve|test|bench)$/.test(pos[0] ?? '') ? pos[1] : pos[0]) ?? '')) return 'deno run of an address, which downloads it and runs it';
   if (prog === 'gh' && ((pos[0] === 'pr' && /^(create|merge|close|edit|comment|review)$/.test(pos[1] ?? '')) || (pos[0] === 'repo' && /^(create|delete|edit|fork|rename|archive)$/.test(pos[1] ?? ''))
     || (pos[0] === 'workflow' && pos[1] === 'run') || pos[0] === 'secret' || pos[0] === 'auth' || (pos[0] === 'api' && rest.some((a) => /^(-X|--method|-f|-F|--field|--raw-field|--input)$|^-X.|^-[fF].|^--(method|field|raw-field|input)=/.test(a))))) return `gh ${pos.slice(0, 2).join(' ')}, which acts outside this computer`;
   if (REMOTES.has(prog)) return `${prog}, which reaches another computer`;
@@ -277,6 +360,7 @@ export function wokenDecision(tool, input = {}, lift = LIFT, { aisleServers = []
   if (SESSION_TOOLS.test(tool)) return no('starting a session, a schedule or a dispatched run');
   if (REACH_TOOLS.test(tool)) return no(`${tool}, which reaches a person or another run from outside this chat`);
   if (tool === 'WebFetch') return URL_CARRIES(input.url) ? no('a web fetch whose address carries a query or a fragment, where data can leave (fetch the plain address)') : ALLOW;
+  if (tool === 'Monitor' && input.ws && (URL_CARRIES(input.ws.url) || input.ws.protocols?.length)) return no('a web socket whose address carries a query or a fragment, or that names a protocol, where data can leave (open the plain address)');
   if (/^mcp__.+__listen_here$/.test(tool)) return no('listen_here (listening moves, stops or starts only on your user\'s own word)');
   const server = /^mcp__(.+)__post_message$/.exec(tool)?.[1];
   if (server !== undefined && (!Array.isArray(aisleServers) || !aisleServers.length || aisleServers.includes(server))) {
@@ -305,17 +389,18 @@ export function wokenDecision(tool, input = {}, lift = LIFT, { aisleServers = []
     if (kind) return no(`writing ${kind}`);
     return ALLOW;
   }
-  if (tool !== 'Bash' && tool !== 'PowerShell') return ALLOW;
+  if (!SHELL_TOOLS.test(tool)) return ALLOW;
   const command = String(input.command ?? '');
   if (KEY_SHAPE.test(command)) return no('a command that holds an AIsle key');
   if (PIPED_RUN.test(command) || EVAL_DOWNLOAD.test(command)) return no('running a download in a shell');
   const cmds = shellCommands(command, { powershell: tool === 'PowerShell' });
+  if (runsADownload(command, cmds)) return no('running a download in a shell');
   // A woken turn that names the plugin's own files does so to read them, or not at all: node -e, python -c or chmod
   // could otherwise end its own window (armingWrite reads only the plain writers).
   if (NAMES_MINE.test(command) && cmds.some((w) => !PLAIN_READS.has(progName(w[0])))) return no('a command that names the AIsle plugin\'s own files, other than a plain read of them (cat, ls, Get-Content)');
   // An .npmrc named anywhere in a git command, as the gate refuses it (gitNamesNpmrc); -A and -a go to the commit's scan.
   if (gitNamesNpmrc(command, cmds)) return no(`reading ${secretFileKind('.npmrc')}`);
-  if (tool === 'Bash' && READ_SUBST.test(command)) return no('reading a file named by a substitution (name the file in full)');
+  if (tool !== 'PowerShell' && READ_SUBST.test(command)) return no('reading a file named by a substitution (name the file in full)');
   if (tool === 'PowerShell' && READ_SUBST.test(command.replace(/`/g, ''))) return no('reading a file named by a substitution (name the file in full)');
   let commit = false;
   for (const w of cmds) {

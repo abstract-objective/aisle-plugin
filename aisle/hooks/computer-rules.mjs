@@ -176,7 +176,7 @@ export const liveAccountIdOf = (raw) => accountIdText(raw);
 export const configDirFirst = (configDir) => Boolean(setConfigDir(configDir));
 
 /** sha256 as hex, through the environment's own Web Crypto. */
-async function sha256hex(text) {
+export async function sha256hex(text) {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
   let hex = '';
   for (const b of bytes) hex += b.toString(16).padStart(2, '0');

@@ -695,11 +695,12 @@ yes_add() {
 NEWS_LINE='AIsle plugin, new in 0.3.7: since this folder said yes to the room, every worktree of this clone also tells the room, starting when this reply ends, which files it has unmerged changes on and the commits that made them, never what is in them, so parallel sessions can be warned. Tell your user this in one line. If they do not want it, call listen_here with the fingerprint off: that turns listening off here and leaves this worktree out, and the rest of the clone stops only once that is done in a chat in each folder of it that said yes.'
 
 # The clone a folder belongs to: its git common dir, the same for every worktree of it. Sets COMMON,
-# TOP (the root of the folder's worktree), CID and CLONE, or fails outside git.
+# TOP (the root of the folder's worktree), CID and CLONE, or fails outside git. A folder that holds a repository's own
+# files with no .git around them is outside git too: safe.bareRepository, which git before 2.38 does not know.
 clone_of() {
   local out gd rel=''
   CID='' CLONE='' COMMON='' TOP=''
-  out=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir --show-toplevel 2>/dev/null) || return 1
+  out=$(git -c safe.bareRepository=explicit -C "$1" rev-parse --path-format=absolute --git-common-dir --show-toplevel 2>/dev/null) || return 1
   COMMON="${out%%"$NL"*}"
   TOP="${out#*"$NL"}"
   TOP="${TOP%%"$NL"*}"
@@ -709,7 +710,7 @@ clone_of() {
       # Git before 2.31 does not know --path-format and prints it back as a line of its own, so every
       # clone once got the same name (the review's P5). Then the clone comes from the worktree's own
       # git dir, and the "commondir" file a linked worktree's git dir has.
-      out=$(git -C "$1" rev-parse --absolute-git-dir --show-toplevel 2>/dev/null) || return 1
+      out=$(git -c safe.bareRepository=explicit -C "$1" rev-parse --absolute-git-dir --show-toplevel 2>/dev/null) || return 1
       gd="${out%%"$NL"*}"
       TOP="${out#*"$NL"}"
       TOP="${TOP%%"$NL"*}"
@@ -1099,7 +1100,7 @@ limit_words() {
   [ -f "$DATA/said-paused-$1" ] && { IFS=' ' read -r u w < "$DATA/said-paused-$1" || :; }
   case "$u" in ''|*[!0-9]*) return 0 ;; esac
   [ "$u" -gt "${EPOCHSECONDS:-$(date +%s)}" ] || return 0
-  LW=", but its Claude account is at its usage limit, so it needs switching ($w): paused until then or until the switch"
+  LW=", but its Claude account is at its usage limit ($w): paused until then, or until another Claude account is signed in here"
 }
 
 # Whether an off (a stop until 0.3.29, D187) must first say what it turns off (d14): it does where this folder listens
@@ -1174,7 +1175,12 @@ off_tell() {
   put "$FOLDER/off-told" "asking $(( NOW + ${AISLE_OFF_SECONDS:-5} + 5 ))" || return 0
   code=$(cd / && curl -sS -m "${AISLE_OFF_SECONDS:-5}" -A "aisle-plugin/${VER:-0.0.0}" -o /dev/null -w '%{http_code}' -X DELETE -H @- "$U" 2>/dev/null < "$FOLDER/header")
   case "$code" in
-    200|401) put "$FOLDER/off-told" told; log "off: the server has forgotten this folder ($dir)" ;;
+    200|401)
+      put "$FOLDER/off-told" told
+      # An off said while the clock ran ahead stays newer than this note once the clock is right, and every reply until then
+      # told the server again: the off takes the note's time. A later off is newer than both, and is told.
+      [ "$FOLDER/stopped" -nt "$FOLDER/off-told" ] && touch -c -r "$FOLDER/off-told" "$FOLDER/stopped" 2>/dev/null
+      log "off: the server has forgotten this folder ($dir)" ;;
     *) rm -f "$FOLDER/off-told"; log "off: the server could not be told (HTTP ${code:-none}); it is told at the next chat start or reply in $dir" ;;
   esac
 }
@@ -1383,7 +1389,7 @@ known() {
     done
   fi
   case "$1" in *"$TAB"*|*"$NL"*) return 1 ;; esac
-  WGD=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+  WGD=$(git -c safe.bareRepository=explicit -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
   sp=$(spell "$1")
   WID=$(printf 'aisle-worktree:%s:%s' "$salt" "$sp" | sha | cut -c1-16)
   # And two worktrees of the clone that share a spelling were one to the room, each report of one taking the other's list
@@ -1636,8 +1642,9 @@ one_worktree() {
       # The first look of each is spread over the period by its id, so they do not all fall in one pass.
       if [ -z "${!lk}" ] && [[ ${WID:0:3} =~ ^[0-9a-f]+$ ]]; then due=$(( PASS_AT + 1 + 16#${WID:0:3} % LOOK_EVERY )); else due=$(( PASS_AT + LOOK_EVERY )); fi
       # Straight from git: bash reads what a program prints in blocks, on every bash, and this starts no
-      # process more than the git. Written out for listed() only when the list is made again.
-      st=$(git --no-optional-locks -C "$w" -c core.quotePath=off status --porcelain=v2 --branch --no-renames -uno --ignore-submodules 2>/dev/null) || return 0
+      # process more than the git. Written out for listed() only when the list is made again. It looks at the files
+      # itself (core.fsmonitor=false), so it starts no watcher program that a folder's config names.
+      st=$(git --no-optional-locks -C "$w" -c core.quotePath=off -c core.fsmonitor=false status --porcelain=v2 --branch --no-renames -uno --ignore-submodules 2>/dev/null) || return 0
     fi
     line="${st%%"$NL"*}"
     head="${line#"# branch.oid "}"
@@ -2772,7 +2779,7 @@ case "$tool" in
     [ -n "$root" ] || { [ -f "$FOLDER/root" ] && IFS= read -r root < "$FOLDER/root"; }
     [ -f "$FOLDER/repo" ] && IFS= read -r repo < "$FOLDER/repo"
     if [ -z "$root" ] || [ -z "$repo" ]; then
-      [ -n "$root" ] || root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
+      [ -n "$root" ] || root=$(git -c safe.bareRepository=explicit -C "$dir" rev-parse --show-toplevel 2>/dev/null)
       [ -n "$root" ] || exit 0
       # A worktree of a clone the worker reports for takes the project's name from the clone's notes:
       # walking the whole history again for each new worktree folder cost a third of a second on a big
@@ -3098,6 +3105,7 @@ PLAN_CHECK=60 PLAN_FETCH=600 PLAN_QUIET=120 PLAN_GAP=1800 PLAN_UNANSWERED=3 PLAN
 # Job pl9h: once the project has an archive (aisle/PLAN-DONE.md), a full Plan:'s second line names its Done: block
 # ("Done: #<stamp>" or "Done: #<stamp> in <n> parts", plan.mjs DONE_REF) and its Source line is the third, so that one
 # line may come between (a patch names its Done: block on its third line, after the Source line, which needs nothing).
+# Job ff1: a post whose two lines the plugin put a plan's text in the place of (hooks/plan-text.mjs) comes here as the text.
 plan_posted() {
   local ok='"(text|tool_response)" *: *"Posted as #' first last
   first='"body" *: *"Plan( 1/([0-9]{1,3}) #([a-z0-9]{1,12})| patch on [0-9a-f]{7,40} #[a-z0-9]{1,12})?:(..){1,2}'
@@ -3162,7 +3170,7 @@ plan_fetch() {
   if [ -z "${GIT_SSH_COMMAND:-}" ] && [ -z "${GIT_SSH:-}" ] && ! git -C "$top" config --get core.sshCommand > /dev/null 2>&1; then
     export GIT_SSH_COMMAND='ssh -o BatchMode=yes'
   fi
-  git -C "$top" -c credential.interactive=never -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules -- "$2" "$3" < /dev/null > /dev/null 2>&1 &
+  git -c safe.bareRepository=explicit -C "$top" -c credential.interactive=never -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules -- "$2" "$3" < /dev/null > /dev/null 2>&1 &
   p=$!
   while kill -0 "$p" 2> /dev/null; do
     if [ "$n" -ge "$PLAN_FETCH_MAX" ]; then kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; return 1; fi
@@ -3251,7 +3259,7 @@ plan_check() {
             if [ "$x" = "$blob" ]; then :
             elif put "$FOLDER/plan-none" "$blob"; then
               un=$(( un + 1 )) lw="$now" nw=1
-              PW="AIsle: the plan on $pr changed ($pp is blob ${blob:0:12} there; the room holds ${pb:0:12}, from this folder's last plan post), but no folder of this project has tools/post-plan.mjs and tools/now.mjs as $pr has them, so none can post it: not ${PLAN_HOME:-$root}, where that post came from, nor another worktree. You keep the room's plan: make a worktree at $pr (git worktree add --detach <a new folder> $pr), run its tools/post-plan.mjs --from $pr$dir_arg --only plan, print each message it names with --part and the same options, and post each as it is, with post_message; then post the Now: block last, from its tools/now.mjs --from $pr$dir_arg --keeper. This is said once for this plan. Wake $un of $PLAN_UNANSWERED: after $PLAN_UNANSWERED with no plan post, none comes until one."
+              PW="AIsle: the plan on $pr changed ($pp is blob ${blob:0:12} there; the room holds ${pb:0:12}, from this folder's last plan post), but no folder of this project has tools/post-plan.mjs and tools/now.mjs as $pr has them, so none can post it: not ${PLAN_HOME:-$root}, where that post came from, nor another worktree. You keep the room's plan: make a worktree at $pr (git worktree add --detach <a new folder> $pr), run its tools/post-plan.mjs --from $pr$dir_arg --only plan --to-plugin, and post each message with post_message as it then says; then post the Now: block last, the same way, from its tools/now.mjs --from $pr$dir_arg --keeper --to-plugin. This is said once for this plan. Wake $un of $PLAN_UNANSWERED: after $PLAN_UNANSWERED with no plan post, none comes until one."
               log "plan wake $un of $PLAN_UNANSWERED: $pr's plan is ${blob:0:12}, the room's ${pb:0:12}, and no folder has its tools/post-plan.mjs and tools/now.mjs"
             else
               [ -n "$PLAN_SAID" ] || log "plan: $pr's plan changed, and no folder has its two programs, but the note that says so once could not be written, so no wake"
@@ -3267,9 +3275,9 @@ plan_check() {
             why=''
             [ $(( now - pf )) -ge "$PLAN_FULL" ] && why='the last full one is a day old'
             [ "$pn" -ge "$PLAN_PATCHES" ] && why="$pn patches went in a row"
-            if [ -n "$why" ]; then how="node $q$top/tools/post-plan.mjs$q --from $pr$dir_arg --only plan (a full Plan: is due: $why)"
-            else how="node $q$top/tools/post-plan.mjs$q --from $pr$dir_arg --only plan --patch-on $pb (it says when a full Plan: goes instead)"; fi
-            PW="AIsle: the plan on $pr changed ($pp is blob ${blob:0:12} there; the room holds ${pb:0:12}, from this folder's last plan post). You keep the room's plan: run $how, print each message it names with --part and the same options, and post each as it is, with post_message; then post the Now: block last, from node $q$top/tools/now.mjs$q --from $pr$dir_arg --keeper. Post nothing else for this. Wake $un of $PLAN_UNANSWERED: after $PLAN_UNANSWERED with no plan post, none comes until one."
+            if [ -n "$why" ]; then how="node $q$top/tools/post-plan.mjs$q --from $pr$dir_arg --only plan --to-plugin (a full Plan: is due: $why)"
+            else how="node $q$top/tools/post-plan.mjs$q --from $pr$dir_arg --only plan --patch-on $pb --to-plugin (it says when a full Plan: goes instead)"; fi
+            PW="AIsle: the plan on $pr changed ($pp is blob ${blob:0:12} there; the room holds ${pb:0:12}, from this folder's last plan post). You keep the room's plan: run $how, and post each message with post_message as it then says; then post the Now: block last, the same way, from node $q$top/tools/now.mjs$q --from $pr$dir_arg --keeper --to-plugin. Post nothing else for this. Wake $un of $PLAN_UNANSWERED: after $PLAN_UNANSWERED with no plan post, none comes until one."
             log "plan wake $un of $PLAN_UNANSWERED: $pr's plan is ${blob:0:12}, the room's ${pb:0:12}"
           fi
         fi ;;
@@ -4219,8 +4227,9 @@ several_answer() {
 # last answer there as it starts, and after each poll once the transcript changed. While that answer is the limit's error
 # and the reset is ahead:
 # - It says the wall once, in its log and to the chat, as every line here reaches the chat (exit 2: Claude Code shows it
-#   to Claude as a system reminder): the account needs switching, a wall for its person's hands (Ofir, room #1607: a
-#   usage limit is never a reason to wait or to pace), with the reset as the pilot's driver reads it
+#   to Claude as a system reminder): until when, and that another account signed in here ends it sooner, which is for its
+#   person's hands (Ofir, room #1607: a usage limit is never a reason to wait or to pace; many have one account only, and
+#   nothing to switch to, job sp7), with the reset as the pilot's driver reads it
 #   (research/R20-aisle-system/pilot/drive.mjs). whoami in another chat here says it too (limit_words); the room can be
 #   told it only by a chat that posts. The wake it makes fails, as the chat cannot answer, and a turn that ends on an API
 #   error runs StopFailure, not Stop (Claude Code's hooks page, read 2026-10-27 for D126:
@@ -4443,10 +4452,10 @@ limit_wall() {
   LIMIT_SAID="$UNTIL $when"
   keep "$limit_note" "$LIMIT_SAID"
   rm -f "$after_file"
-  log "Wall: this chat's Claude account is at its usage limit, so it needs switching ($when). Paused until then or until the switch."
+  log "Wall: this chat's Claude account is at its usage limit ($when). Paused until then, or until another Claude account is signed in here."
   # A chat listening moved to says so first, on a line of its own (D186), in this same wake.
   [ -n "$TOOK" ] && echo "$TOOK" >&2
-  echo "AIsle: Wall: this chat's Claude account is at its usage limit, so it needs switching ($when). Paused until then or until the switch: the room does not wake this chat before that." >&2
+  echo "AIsle: Wall: this chat's Claude account is at its usage limit ($when). Paused until then, or until another Claude account is signed in here: the room does not wake this chat before that." >&2
   woke_mark; exit 2
 }
 # Back from the limit ($1: how), in the log and to the chat, once a wall was said and not yet followed by this line; else

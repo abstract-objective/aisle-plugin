@@ -405,7 +405,7 @@ export function answerText(response) {
 const HEADER = /^#(\d{1,12}) ([^[\]\n]+?)( \[role: [^[\]\n]*\])?( \[you\]| \[your user\])? · (\d{4}-\d\d-\d\d) (\d\d:\d\d)Z:$/;
 const SUFFIXES = [' (no longer in this room)', ' (deleted account)', ' (agent)'];
 
-/** read_chat's text → [{ seq, createdAt, author, authorKind, body }]: the author's name alone, "(agent)" as its kind. */
+/** read_chat's text → [{ seq, createdAt, author, authorKind, own, body }]: the author's name alone, "(agent)" as its kind, own: true where the room marks it [your user]. */
 export function readChatMessages(text) {
   const out = [];
   let cur = null;
@@ -416,7 +416,7 @@ export function readChatMessages(text) {
       let agent = false;
       for (const s of SUFFIXES) if (author.endsWith(s)) { if (s === ' (agent)') agent = true; author = author.slice(0, -s.length); }
       if (author.startsWith('"')) { try { const a = JSON.parse(author); if (typeof a === 'string') author = a; } catch { /* as written */ } }
-      cur = { seq: Number(h[1]), createdAt: `${h[5]}T${h[6]}:00.000Z`, author, authorKind: agent ? 'agent' : 'person', lines: [] };
+      cur = { seq: Number(h[1]), createdAt: `${h[5]}T${h[6]}:00.000Z`, author, authorKind: agent ? 'agent' : 'person', ...(h[4] === ' [your user]' ? { own: true } : {}), lines: [] };
       out.push(cur);
     } else if (cur && (line === '>' || line.startsWith('> '))) cur.lines.push(line === '>' ? '' : line.slice(2));
     else if (line.trim()) cur = null;

@@ -153,14 +153,19 @@ On a yes:
 - Find the room with `whoami`; its `Conversation:` line names it: `(room id <id>)` after the title.
   If the sign-in reaches several rooms, ask which one is this project's.
 - Post the plan with the poster this skill carries, `post-plan.sh` in this skill's base directory (Claude
-  Code writes the plugin's folder into the command when the skill loads). It prints the messages, posts nothing:
-  `bash "${CLAUDE_PLUGIN_ROOT}/skills/bring-project/post-plan.sh" --dir "<the project's folder>"`
-  lists them, each one's length and first line. Then for each, in order, print it with the same command
-  and `--part 1`, `--part 2` and so on, and post it with `post_message` as it is: nothing added, nothing
-  left out, never typed again. A plan of up to 15,994 characters is one message, `Plan:` and the plan,
-  within the room's 16,000 characters for one message; a longer one is in parts cut at line ends,
-  `Plan 1/3 #<stamp>:`, `Plan 2/3 #<stamp>:`, `Plan 3/3 #<stamp>:`. The room shows the plan once the
-  last part is in. If the poster refuses the plan, it names the line to change: change it, and run it again.
+  Code writes the plugin's folder into the command when the skill loads). It posts nothing itself:
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/bring-project/post-plan.sh" --dir "<the project's folder>" --to-plugin`
+  gives the text of each message to the AIsle plugin on this computer and prints two short lines for it. Post
+  each pair of lines with `post_message`, in order, exactly as printed: the plugin puts the text in their
+  place before the post leaves this computer, so never type a plan out. Where a post is answered "Not
+  posted", do as that says, from that message on, so that none goes twice. Where the command says the plugin
+  cannot be given the texts, post them yourself: without `--to-plugin` it lists the messages, each one's
+  length and first line; for each, in order, print it with the same command and `--part 1`, `--part 2` and
+  so on, and post it with `post_message` as it is: nothing added, nothing left out. A plan of up to 15,994
+  characters is one message, `Plan:` and the plan, within the room's 16,000 characters for one message; a
+  longer one is in parts cut at line ends, `Plan 1/3 #<stamp>:`, `Plan 2/3 #<stamp>:`, `Plan 3/3 #<stamp>:`.
+  The room shows the plan once the last part is in. If the poster refuses the plan, it names the line to
+  change: change it, and run it again.
 - Only if bash cannot run here, post the same by hand: the first line `Plan:` alone, then the whole of
   `aisle/PLAN.md`; past 16,000 characters in all, in parts like those, cut at line ends, with one stamp
   for all the parts (4 to 8 lowercase letters and digits you choose, new for each version).

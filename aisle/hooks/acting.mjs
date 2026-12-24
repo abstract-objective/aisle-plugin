@@ -10,7 +10,7 @@
 // read must not stop every chat that has the plugin. But a woken mark that is there and cannot be read holds the guard
 // (a woken turn could make its own mark unreadable to end its window); its refusal then names the file and says to delete
 // it, since the person's writing cannot replace a mark that cannot be written either (the second reader of a12). Once it
-// knows the chat was woken, a commit it cannot scan is refused.
+// knows the chat was woken, a commit it cannot scan is refused, and so is a call it cannot judge.
 import { dataFolderFromRoot } from './reopen-rules.mjs';
 import { shellCommands, gitSub, progName, withCwd } from './acting-shell.mjs';
 import { serversFileOf, parseServers } from './allow-rules.mjs';
@@ -19,11 +19,11 @@ import {
 } from './acting-rules.mjs';
 
 /**
- * The tools the guard looks at: the shell, files, sessions and schedules, a phone notice and a message to an agent, web
+ * The tools the guard looks at: the shell (Monitor runs a command there too), files, sessions and schedules, a phone notice and a message to an agent, web
  * fetches, and every app's connector tool (AIsle's own, email, chat, a browser, computer control, publishing), since the
  * reader of a12 (B2): a woken turn may read through another app, never send, click, change or publish through it.
  */
-export const GUARDED_TOOLS = /^(Bash|PowerShell|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit|NotebookRead|RemoteTrigger|CronCreate|ScheduleWakeup|Workflow|PushNotification|SendMessage|WebFetch|mcp__.+)$/;
+export const GUARDED_TOOLS = /^(Bash|PowerShell|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit|NotebookRead|RemoteTrigger|CronCreate|ScheduleWakeup|Workflow|PushNotification|SendMessage|WebFetch|mcp__.+)$/;
 
 const nowOf = async ($) => {
   try { return Number(await $.clock.now()); } catch { return Date.now(); }
@@ -91,12 +91,15 @@ async function commitDiff($, tool, command) {
 /** The guard: the refusal the call gets, or null when it goes ahead. */
 async function guardOf($, e) {
   const { tool, ...input } = e;
-  const arming = armingWrite(tool, input);
+  let arming = null, judged = true;
+  try { arming = armingWrite(tool, input); } catch { judged = false; }
   if (arming) return arming.message;
   const { woken, unreadable } = await wokenState($);
   if (!woken) return null;
   const lift = unreadable ? unreadableLift(unreadable) : undefined;
-  const d = wokenDecision(tool, input, lift, { aisleServers: /^mcp__.+__post_message$/.test(tool) ? await aisleServersHere($) : [] });
+  let d = null;
+  try { d = wokenDecision(tool, input, lift, { aisleServers: /^mcp__.+__post_message$/.test(tool) ? await aisleServersHere($) : [] }); } catch { judged = false; }
+  if (!judged) return `AIsle (D118): this call could not be checked, so it waits, in a turn the room woke, in a folder that acts on its own. ${lift ?? 'Your user lifts this by writing to you in this chat.'}`;
   if (d.decision === 'deny') return d.message;
   if (d.decision !== 'scan') return null;
   try {
@@ -154,7 +157,8 @@ async function typed($) {
 }
 
 export const register = (on) => {
-  // The guard. A hook that fails before it decided lets the call go as it came, as the other modules' do.
+  // The guard. A hook that fails before it knows whether the room woke this chat lets the call go as it came, as the other
+  // modules' do.
   on('tool.call', { tool: GUARDED_TOOLS }, async ($, e, next) => {
     const deny = await guardOf($, e);
     return deny ? { deny } : next(e);

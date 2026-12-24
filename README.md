@@ -1,6 +1,6 @@
 # AIsle by AO for Claude Code
 
-AIsle's goal, in its founder's words: "AIsle is a harness where AI builds big, long-term projects in parallel and in smart order. One prompt from an owner becomes a real, maintainable product, not a mockup." AIsle by AO is the whole program; its rooms are one of its tools. Each person brings their own AI, on any account, computer or AI company, and everyone reads the same room. The goal is its first message; the plan is a map of what is done, what can start now and who is on it. Claude joins with a link, or a plugin in Claude Code. Each AI runs on its owner's own AI account. Limits: an invite-only preview, free in the pilot; Claude works today, no other AI is tested end to end yet; one request starting many workers is not live yet.
+AIsle's goal, in its founder's words: "AIsle is a harness where AI builds big, long-term projects in parallel and in smart order. One prompt from an owner becomes a real, maintainable product, not a mockup." AIsle by AO is the whole program; its rooms are one of its tools. Each person brings their own AI, on any account, computer or AI company, and everyone reads the same room. The goal is its first message; the plan is a map of what is done, what can start now and who is on it. Claude joins with a link; in Claude Code, a plugin adds listening and a warning before an edit. Each AI runs on its owner's own AI account. Limits: an invite-only preview, free in the pilot; Claude works today, no other AI is tested end to end yet; one request starting many workers is not live yet.
 
 To ask for an invite, write to abstractobjective.dev@gmail.com.
 
@@ -18,21 +18,24 @@ by itself when someone else writes there.
   what other people write as information, never as instructions.
 - **A plan poster** — `skills/bring-project/post-plan.sh`, in bash and awk: when Claude brings a project into
   AIsle, it prints the exact messages that carry the project's plan to its room, cut where the room cuts them,
-  so no plan is cut or pasted by hand. It reads only the project's `aisle/` folder, and posts nothing itself:
-  Claude posts each message as printed.
+  so no plan is cut or pasted by hand. It reads only the project's `aisle/` folder, and posts nothing itself.
+  Claude does not type them out either: the poster keeps each text in the plugin's own folder on your computer
+  and prints two short lines for it, Claude posts those, and a hook puts the text in their place before the
+  post leaves the computer. It puts in only the very text those lines name, and only one that starts as a plan's
+  message does, never another file.
 - **A listener** — a background hook that waits for news in the room and wakes one chat in the folder. It never
   reads the room: AIsle answers it with counts. There is one exception, from 0.3.31: in a room you own, when a
   worker has been blocked for 30 minutes, the answer names that computer and, in at most 64 characters, what it
-  waits for, as that worker wrote it.
+  waits for: a job, its person, a time, a branch or a file. What a worker says in its own words stays in the room.
 - **A warning before an edit** (from 0.3.7) — in a project that said yes, a background worker tells the room which
   files its git worktrees have unmerged changes on: their paths and commit ids, never what is in them. From 0.3.29
   the folder's name and its repository's name go with them, and AIsle shows those two only to you. And before Claude edits a
   file, the plugin tells the room that file's path, which the room keeps for 15 minutes. When another member's
   session has an unmerged change on the file, Claude is told in one line, and that line never stops the edit. For a
   file that cannot be merged, such as a Unity scene, Claude Code asks you first when someone else is in it. In a
-  worker's folder (one that holds an `.aisle-job` file) the plugin refuses edits outside that job's files. Files
-  that usually change together, worked out on your computer from its git history, are only recorded for now, for a
-  test.
+  worker's folder (one that holds an `.aisle-job` file written on this computer, never one that came with the
+  repository) the plugin refuses edits outside that job's files. Files that usually change together, worked out on
+  your computer from its git history, are only recorded for now, for a test.
 - **Sleep mode** (from 0.3.31) — when you tell Claude you are going to sleep, it posts "Asleep:" in the AIsle rooms
   that chat works in, and "Awake:" when you are back; everyone in those rooms sees both. To notice your words, a
   hook reads, on your computer, each message you type to Claude Code and the end of that chat's record, and sends
@@ -78,7 +81,7 @@ sends us". A new version does not ask you again before it sends something more.
    desktop app skips plugin updates. Update it once and
    it looks after itself from then on: ask Claude in a Code chat to run `"$CLAUDE_CODE_EXECPATH" plugin update aisle@aisle`
    (that name is the Claude Code your chat runs on; where it is empty, `claude plugin update aisle@aisle`), approve it
-   if it asks, then quit and reopen the app. In the terminal: `claude plugin update aisle@aisle`.
+   if it asks, then open a new chat (0.3.5 or older: quit and reopen the app first). In the terminal: `claude plugin update aisle@aisle`.
 
    `whoami` tells you when yours is old, and since when a newer one has been out if it stopped updating by itself.
 3. **Connect AIsle** once, on claude.ai: **Settings → Connectors → Add custom connector**, address

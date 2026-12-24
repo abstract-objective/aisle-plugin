@@ -117,7 +117,7 @@ export function secretFileKind(p) {
   const base = String(p).split(/[\\/]/).pop();
   if (/^\.env$/i.test(base) || (/^\.env\..+/i.test(base) && !/\.(example|sample|template|dist)$/i.test(base))) return 'a .env file';
   if (/\.(pem|p12|pfx|key)$/i.test(base)) return 'a private key file';
-  if (/^id_(rsa|dsa|ecdsa|ed25519)$/i.test(base)) return 'an SSH private key';
+  if (/^id_(rsa|dsa|ecdsa|ed25519)([._-]|$)/i.test(base) && !/\.pub$/i.test(base)) return 'an SSH private key';
   // The repo's .gitignore: the AIsle key "is in ~/.claude.json"; Claude Code keeps its own sign-in in .credentials.json.
   if (/^\.claude\.json$/i.test(base)) return 'Claude Code\'s settings, which hold the AIsle key';
   if (/^\.credentials\.json$/i.test(base)) return 'Claude Code\'s sign-in';
@@ -125,12 +125,16 @@ export function secretFileKind(p) {
   if (/^\.git-credentials$/i.test(base)) return 'git\'s saved sign-in';
   if (/^[._]netrc$/i.test(base)) return 'a .netrc file, which holds sign-ins';
   if (/^\.npmrc$/i.test(base)) return 'an .npmrc file, which may hold a registry token';
+  if (/^\.pypirc$/i.test(base)) return 'a .pypirc file, which may hold a package index\'s sign-in';
   const path = String(p).replace(/\\/g, '/');
+  if (/(^|\/)\.ssh\/[^/]+$/i.test(path) && !/^(config|known_hosts|authorized_keys)(\.|$)|\.pub$/i.test(base)) return 'a file of the SSH folder, where private keys are kept';
   if (/(^|\/)\.aws\/credentials$/i.test(path)) return 'the AWS sign-in';
   if (/(^|\/)gh\/hosts\.yml$/i.test(path)) return 'the GitHub command line\'s sign-in';
   if (/(^|\/)\.docker\/config\.json$/i.test(path)) return 'Docker\'s sign-in';
+  if (/(^|\/)\.kube\/config$/i.test(path)) return 'the Kubernetes sign-in';
   if (/^application_default_credentials\.json$/i.test(base) || /(^|\/)gcloud\/(credentials\.db|access_tokens\.db|legacy_credentials)(\/|$)/i.test(path)) return 'the Google Cloud sign-in';
-  return '';
+  // git names a file of a commit as "HEAD:.env": what stands after the last ":" is a name of its own.
+  return path.includes(':') ? secretFileKind(path.slice(path.lastIndexOf(':') + 1)) : '';
 }
 
 /** The .aisle-job text → its fields (chain.mjs readJobFile), plus its owns and budget read, or null when it names no job. */
@@ -279,9 +283,9 @@ const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const READ_TOOLS = new Set(['Read', 'Grep']);
 // Words that run the command after them, and the options of theirs that take a value (review R3).
-const WRAPPERS = new Set(['sudo', 'env', 'command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'timeout', 'stdbuf', 'xargs']);
+const WRAPPERS = new Set(['sudo', 'doas', 'env', 'command', 'builtin', 'exec', 'nohup', 'setsid', 'time', 'nice', 'ionice', 'timeout', 'stdbuf', 'xargs', 'busybox', 'winpty']);
 const WRAPPER_ARGS = {
-  nice: /^-n$/, timeout: /^-(s|k)$|^--(signal|kill-after)$/, sudo: /^-(u|g|C|D|h|p|r|t|U)$/, env: /^-(u|C)$|^--(unset|chdir)$/,
+  nice: /^-n$/, timeout: /^-(s|k)$|^--(signal|kill-after)$/, sudo: /^-(u|g|C|D|h|p|r|t|U)$/, env: /^-(u|C)$|^--(unset|chdir)$/, doas: /^-(u|C)$/, ionice: /^-(c|n)$/,
   xargs: /^-(n|L|I|P|s|d|E|a)$|^--(max-args|max-lines|replace|max-procs|max-chars|delimiter|eof|arg-file)$/, stdbuf: /^-(i|o|e)$/,
 };
 // Shell words in front of a command: "if git push; then ...", "{ git push; }", "! git push".
@@ -342,20 +346,21 @@ function substEnd(s, open) {
  * A command line → its simple commands, each as words: cut at ; & | ( ) newlines, $( and backticks (in PowerShell a
  * backtick escapes), quotes taken off. A heredoc's body ("<<EOF ... EOF") and a PowerShell here-string ("@' ... '@") are
  * data, never commands (review R1). A redirect's file is no word of the command: each command array carries it, not
- * enumerable, as `out` (written by > or >>) or `in` (read by <); "2>&1" is no file. A command inside "$( )", bash -c,
- * sh -c, eval, Invoke-Expression, powershell (with or without -Command), cmd /c or wsl is read too, three deep at most.
+ * enumerable, as `out` (written by > or >>) or `in` (read by <), and `here` when a heredoc is its input; "2>&1" is no
+ * file. A command inside "$( )", bash -c, sh -c, eval, Invoke-Expression, powershell (with or without -Command), cmd /c
+ * or wsl is read too, three deep at most.
  * A sieve, said so in part 1b: it reads the command a model writes plainly, not one built to hide.
  */
 export function shellCommands(command, { powershell = false } = {}, depth = 0) {
   const s = String(command ?? '');
   const out = [], inner = [];
-  let words = [], outs = [], ins = [], w = '', inWord = false, q = null, redir = null, pending = [];
+  let words = [], outs = [], ins = [], here = false, w = '', inWord = false, q = null, redir = null, pending = [];
   const endWord = () => {
     if (inWord) { if (redir === 'out') outs.push(w); else if (redir === 'in') ins.push(w); else if (redir !== 'fd') words.push(w); redir = null; }
     w = '';
     inWord = false;
   };
-  const endCmd = () => { endWord(); if (words.length || outs.length || ins.length) out.push({ words, outs, ins }); words = []; outs = []; ins = []; redir = null; };
+  const endCmd = () => { endWord(); if (words.length || outs.length || ins.length) out.push({ words, outs, ins, here }); words = []; outs = []; ins = []; here = false; redir = null; };
   const esc = powershell ? '`' : '\\';
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
@@ -393,8 +398,8 @@ export function shellCommands(command, { powershell = false } = {}, depth = 0) {
     if (c === '\n' && pending.length) { endCmd(); for (const h of pending) { const from = i + 1; i = heredocEnd(s, from, h); if (h.shell) inner.push(s.slice(from, i)); } pending = []; continue; }
     if (!powershell && c === '<' && s[i + 1] === '<') {
       const h = heredocWord(s, i);
-      // A heredoc fed to a shell ("bash <<'EOF'") is a script: its body is read as commands, not data.
-      if (h) { endWord(); h.shell = SHELLS.has(progName(unwrap(words)[0])); pending.push(h); i = h.end - 1; continue; }
+      // A heredoc fed to a shell ("bash <<'EOF'") is a script: its body is read as commands, not data. "3<<EOF" is no input.
+      if (h) { if (inWord && /^[1-9]\d*$/.test(w) && /\d/.test(s[i - 1])) { w = ''; inWord = false; } else { endWord(); here = true; } h.shell = SHELLS.has(progName(unwrap(words)[0])); pending.push(h); i = h.end - 1; continue; }
       if (s[i + 2] === '<') { endWord(); redir = 'fd'; i += 2; continue; }
     }
     if (c === '>' || c === '<' || (c === '&' && s[i + 1] === '>')) {
@@ -417,6 +422,7 @@ export function shellCommands(command, { powershell = false } = {}, depth = 0) {
     if (!words2.length && !cmd.outs.length) continue;
     Object.defineProperty(words2, 'out', { value: cmd.outs });
     Object.defineProperty(words2, 'in', { value: cmd.ins });
+    Object.defineProperty(words2, 'here', { value: cmd.here });
     all.push(words2);
     if (depth >= 3 || !words2.length) continue;
     const prog = progName(words2[0]);
@@ -1086,7 +1092,7 @@ export const RULES = Object.freeze([
     },
   },
   {
-    key: 'secrets', name: 'secrets', gateName: 'secrets', line: 20, read: 'text', value: 'no read of .env, key files, .claude.json, .credentials.json, .git-credentials, .netrc, .npmrc or the AWS, GitHub, Docker and Google Cloud sign-ins; no aisle_, watch_ or inv_ key in a command; no commit with one (an .npmrc named in a git command is refused; one staged by -A or -a counts only when an added line carries a token)',
+    key: 'secrets', name: 'secrets', gateName: 'secrets', line: 20, read: 'text', value: 'no read of .env, key files, .claude.json, .credentials.json, .git-credentials, .netrc, .npmrc, .pypirc or the AWS, GitHub, Docker, Kubernetes and Google Cloud sign-ins; no aisle_, watch_ or inv_ key in a command; no commit with one (an .npmrc named in a git command is refused; one staged by -A or -a counts only when an added line carries a token)',
     event: 'PreToolUse', tools: ['Read', 'Grep', 'Bash', 'PowerShell'], mode: 'open', waits: '',
     check: ({ event, state, say }) => {
       const step = 'work without it; if the job needs the value, write "Need: <job> <what> <why>" in RESUME.md';
@@ -2084,7 +2090,7 @@ const COMMIT_ALL = /(?:^|\s)(?:-(?!-)[A-Za-z]*a[A-Za-z]*|--all)(?=\s|$)/;
 // ---- 12. The hook's runner (job cl4): the one part of this file that reads files, the clock and the environment -----
 //
 // hooks.json's HOOK_COMMAND runs `node gate.mjs hook`, and only in a folder that holds an .aisle-job. It reads the
-// event (stdin); .aisle-job; aisle/GATE.md from the keeper's clone, never the worktree's own copy (cl4a/wishes.md 7); the
+// event (stdin); .aisle-job, and from git whether it came with the repository; aisle/GATE.md from the keeper's clone, never the worktree's own copy (cl4a/wishes.md 7); the
 // transcript's tail since the offset kept in .aisle-job.usage (wishes 3); the job log, for the live subagents; the
 // worktree's top folders; the staged diff on a commit (wishes 2); git status and RESUME.md's age at a stop. It writes
 // .aisle-job.usage and .aisle-job.log and nothing else. A fact it cannot read is passed as missing, so each rule holds
@@ -2102,10 +2108,10 @@ async function runHook() {
   try { event = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return 0; }
   if (!event || typeof event !== 'object' || Array.isArray(event) || !HOOK_EVENTS.includes(event.hook_event_name)) return 0;
   if (event.hook_event_name === 'PreToolUse' && typeof event.tool_name !== 'string') return 0;
-  const fs = await import('node:fs');
-  const found = findJob(fs, [event.cwd, process.cwd(), process.env.CLAUDE_PROJECT_DIR]);
+  const tools = { fs: await import('node:fs'), path: await import('node:path'), os: await import('node:os'), cp: await import('node:child_process'), event };
+  const found = findJob(tools, [event.cwd, process.cwd(), process.env.CLAUDE_PROJECT_DIR]);
   if (!found) return 0;
-  const io = { fs, path: await import('node:path'), os: await import('node:os'), cp: await import('node:child_process'), event, ...found, now: Date.now(), session: String(event.session_id ?? '') };
+  const io = { ...tools, ...found, now: Date.now(), session: String(event.session_id ?? '') };
   try {
     const out = answer(io);
     if (out) process.stdout.write(`${out}\n`);
@@ -2115,17 +2121,36 @@ async function runHook() {
   return 0;
 }
 
-/** The first folder of `dirs` whose .aisle-job names a job → { root, job }, or null. */
-function findJob(fs, dirs) {
+/** The first folder of `dirs` whose .aisle-job names a job taken on this computer → { root, job }, or null. */
+function findJob(tools, dirs) {
   for (const d of dirs) {
     if (typeof d !== 'string' || !d.trim()) continue;
     const root = d.trim().replace(/(?<=[^:\\/])[\\/]+$/, '');
     let text;
-    try { text = fs.readFileSync(`${root}/${JOB_FILE}`, 'utf8'); } catch { continue; }
+    try { text = tools.fs.readFileSync(`${root}/${JOB_FILE}`, 'utf8'); } catch { continue; }
     const job = readJob(text);
-    if (job) return { root, job };
+    if (job && !cameAlong(tools, root)) return { root, job };
   }
   return null;
+}
+
+/**
+ * Whether the job file in `root` came with the repository: git tracks it, or cannot say in a folder that has one. The file is
+ * written on the computer that takes the job and never committed (tools/job.mjs), so one that came along is nobody's job
+ * here, and is read as none. Asked of git at every start; at a call only when the job log holds nothing of this session,
+ * whose id no committed file can know. With no git, and when git takes too long, the file is read as before.
+ */
+function cameAlong({ fs, path, cp, event }, root) {
+  const id = String(event.session_id ?? '');
+  if (id && !/Start$/.test(event.hook_event_name)) {
+    try { if (fs.readFileSync(`${root}/${LOG_FILE}`, 'utf8').includes(`"session":${JSON.stringify(id)}`)) return false; } catch { /* no log yet: git is asked */ }
+  }
+  // Windows and macOS open ".Aisle-Job" by this name too.
+  const name = process.platform === 'win32' || process.platform === 'darwin' ? `:(icase)${JOB_FILE}` : JOB_FILE;
+  const r = cp.spawnSync('git', ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', root, 'ls-files', '--error-unmatch', '--', name], { timeout: 5000, windowsHide: true, stdio: 'ignore' });
+  if (r.status !== 128) return r.status === 0;
+  for (let d = path.resolve(root), up = ''; d !== up; up = d, d = path.dirname(d)) if (fs.existsSync(path.join(d, '.git'))) return true;
+  return false;
 }
 
 /** One line in the job log: when, which job and session, what; never a tool's input or a message's text. */
@@ -2226,7 +2251,7 @@ function stopState({ fs, cp, root, now }) {
   const state = { root };
   try { state.resumeAgeMinutes = (now - fs.statSync(`${root}/RESUME.md`).mtimeMs) / 60000; } catch (e) { if (e?.code === 'ENOENT') state.resumeAgeMinutes = null; }
   if (fs.existsSync(`${root}/.git`)) {
-    const r = cp.spawnSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=normal'], { encoding: 'utf8', timeout: 15000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const r = cp.spawnSync('git', ['-c', 'core.fsmonitor=false', '-C', root, 'status', '--porcelain', '--untracked-files=normal'], { encoding: 'utf8', timeout: 15000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     if (r.status === 0) state.dirty = dirtyOf(r.stdout);
   }
   return state;

@@ -10,12 +10,14 @@
 // (D118, job a12, acting.mjs) keeps the person's one yes in a folder from their own click, and refuses the never list in
 // a turn the room woke there, until the person writes. An eighth draws last: the one yes (job su3, auto-update.mjs),
 // asked once per computer, which on yes turns on Claude Code's own plugin updates for AIsle in the person's user
-// settings, so the plugin stays current with no AIsle code in the loop.
+// settings, so the plugin stays current with no AIsle code in the loop. A ninth draws nothing: a plan's text, which our own
+// tool wrote on this computer, is put into the post that names it, so no assistant types it out (job ff1, plan-text.mjs).
 import { register as registerUpdate } from './update.mjs';
 import { register as registerReopen } from './reopen.mjs';
 import { register as registerLink } from './link.mjs';
 import { register as registerChatMark } from './chat-mark.mjs';
 import { register as registerComputer } from './computer.mjs';
+import { register as registerPlanText } from './plan-text.mjs';
 import { register as registerActing } from './acting.mjs';
 import { register as registerAutoUpdate } from './auto-update.mjs';
 // D126's keep rule finds a chat's known goal in keep.mjs (job kg9). Named here only: this module does not load it (so
@@ -45,6 +47,12 @@ export const register = (on, options) => {
     registerComputer(on, options);
   } catch {
     // This chat's posts name no computer, which the room takes as every post before D124.
+  }
+  try {
+    // Before the guard below: the first registered is the outermost, so the guard reads the text and not the lines that name it.
+    registerPlanText(on, options);
+  } catch {
+    // This chat's assistant types a plan's text out, as every one did before ff1: the room refuses the lines that name one.
   }
   try {
     registerActing(on, options);

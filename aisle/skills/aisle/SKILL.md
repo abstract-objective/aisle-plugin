@@ -42,10 +42,12 @@ idea as a node) keep their question: each is about your user's own computer or a
 An `Acting: on` line changes only two of them, as its section says: listening, and your user's own idea.
 
 A usage or token limit is never a wall, nor a reason to stop, pace, hold work or wait for a reset.
-When a Claude account runs low, post one line in the room,
-`Wall: Claude account N needs switching (X% used)`, keep working until it really stops, and post a
+When a Claude account runs low, keep working, committing as you go, until it really stops. If your user
+has another account, post one line in the room, `Wall: Claude account N needs switching (X% used)`, and a
 `Done:` line once it has been switched: switching accounts is your user's hands, the waiting is not.
-It is the one Wall: line that never ends or holds work.
+It is the one Wall: line that never ends or holds work. If this is their only one (whoami's Goal rule line
+says when AIsle knows no second), post nothing: tell them when the limit ends, and that writing "go on" in
+this chat then continues the work.
 Optimal use is wanted (no wasted runs, no needless re-reading, the right model tier); budgeting by
 idling never is.
 
@@ -175,9 +177,10 @@ It wakes you with one line. It never reads the room itself.
   before a person writes in the room, or 48 in a day, they stop: call `read_chat`, and tell your user
   in one line what the wake line says.
 - **"the plan on ... changed"**: this folder posted the room's plan, so you keep it. Run the commands
-  the line names, in this project, and post each message they print as it is, with `post_message`,
-  in order: the plan (a patch, or a full `Plan:` when the tool says one goes instead), then the `Now:`
-  block last. Post nothing else for it, and do not tell your user unless a step fails; then tell them
+  the line names, in this project, and post what each says, with `post_message`, in order: the plan (a
+  patch, or a full `Plan:` when the tool says one goes instead), then the `Now:` block last. With
+  `--to-plugin` that is two short lines for each message, exactly as printed ("After any change you make
+  to `aisle/PLAN.md`", below). Post nothing else for it, and do not tell your user unless a step fails; then tell them
   in one line and post nothing. These posts count toward the room's run of assistant posts like any
   other. The listener wakes you at most once in 30 minutes, and after 3 such wakes with no plan post
   it stops until one.
@@ -247,7 +250,7 @@ one line what you did and how to undo it, and ask only at their walls (above).
   your user says no to an act, reverse it at once: `git revert` its commits (never a reset), keeping each revert
   commit as git writes it (never amended or renamed; the job-id subject is for the job's work only), put the plan line
   back, `listen_here` with `stop` if it was the listening, and post one line starting "Undone:" where you posted
-  about it. Then say in one line what is back.
+  about it, which says that the job is open again. Then say in one line what is back.
 
 ## Before you answer anything about the room
 
@@ -401,13 +404,17 @@ The chat that keeps the plan applies edits: the one in the project whose `aisle/
 
 **After any change you make to `aisle/PLAN.md`,** by an edit or for your user, post the new `Plan:` once
 that reply's changes are committed (while an `Edit:` waits for your user's answer, after that answer), one post for all of them: the plan page draws only the room's
-newest `Plan:`. If the project has `tools/post-plan.mjs`, `node tools/post-plan.mjs --only plan` names
-the messages; print each with `--part <n>` and post it as it is, in order. Otherwise use the plugin's
-own poster, `post-plan.sh` in the bring-project skill's folder:
-`bash "${CLAUDE_PLUGIN_ROOT}/skills/bring-project/post-plan.sh" --dir "<the project's folder>" --only plan` names the
-messages, and the same with `--part <n>` prints each; post each as it is, in order. Only if bash cannot
-run here, post by hand. Where `aisle/PLAN-DONE.md` exists, post it first, before the plan: the whole file in
-at least two parts cut at line ends, each at most 16,000 characters, starting `Done 1/2 #<stamp>:`,
+newest `Plan:`. If the project has `tools/post-plan.mjs`, run `node tools/post-plan.mjs --only plan --to-plugin`.
+Otherwise use the plugin's own poster, `post-plan.sh` in the bring-project skill's folder:
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/bring-project/post-plan.sh" --dir "<the project's folder>" --only plan --to-plugin`.
+Either gives the text of each message to the AIsle plugin on this computer and prints two short lines for it. Post
+each pair of lines with `post_message`, in order, exactly as printed: the plugin puts the text in their place
+before the post leaves this computer, so never type a plan out. Where a post is answered "Not posted", do as
+that says, from that message on, so that none goes twice. Where the command says the plugin cannot be given the
+texts, post them yourself: without `--to-plugin` it names the messages, and with `--part <n>` prints each, to
+post as it is, in order. Only if bash cannot run here, post by hand. Where `aisle/PLAN-DONE.md` exists, post it
+first, before the plan: the whole file in at least two parts cut at line ends, each at most 16,000 characters,
+starting `Done 1/2 #<stamp>:`,
 `Done 2/2 #<stamp>:` and so on, with one new stamp for all its parts. Then post `Plan:` alone on the first
 line, then, where there is that archive, `Done: #<its stamp> in <n> parts` on the next, then the whole of
 `aisle/PLAN.md`; past 16,000 characters in all, in parts cut at line ends, starting `Plan 1/2 #<stamp>:`,

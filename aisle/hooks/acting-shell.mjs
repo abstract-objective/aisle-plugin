@@ -9,7 +9,7 @@ export function secretFileKind(p) {
   const base = String(p).split(/[\\/]/).pop();
   if (/^\.env$/i.test(base) || (/^\.env\..+/i.test(base) && !/\.(example|sample|template|dist)$/i.test(base))) return 'a .env file';
   if (/\.(pem|p12|pfx|key)$/i.test(base)) return 'a private key file';
-  if (/^id_(rsa|dsa|ecdsa|ed25519)$/i.test(base)) return 'an SSH private key';
+  if (/^id_(rsa|dsa|ecdsa|ed25519)([._-]|$)/i.test(base) && !/\.pub$/i.test(base)) return 'an SSH private key';
   // The repo's .gitignore: the AIsle key "is in ~/.claude.json"; Claude Code keeps its own sign-in in .credentials.json.
   if (/^\.claude\.json$/i.test(base)) return 'Claude Code\'s settings, which hold the AIsle key';
   if (/^\.credentials\.json$/i.test(base)) return 'Claude Code\'s sign-in';
@@ -17,12 +17,16 @@ export function secretFileKind(p) {
   if (/^\.git-credentials$/i.test(base)) return 'git\'s saved sign-in';
   if (/^[._]netrc$/i.test(base)) return 'a .netrc file, which holds sign-ins';
   if (/^\.npmrc$/i.test(base)) return 'an .npmrc file, which may hold a registry token';
+  if (/^\.pypirc$/i.test(base)) return 'a .pypirc file, which may hold a package index\'s sign-in';
   const path = String(p).replace(/\\/g, '/');
+  if (/(^|\/)\.ssh\/[^/]+$/i.test(path) && !/^(config|known_hosts|authorized_keys)(\.|$)|\.pub$/i.test(base)) return 'a file of the SSH folder, where private keys are kept';
   if (/(^|\/)\.aws\/credentials$/i.test(path)) return 'the AWS sign-in';
   if (/(^|\/)gh\/hosts\.yml$/i.test(path)) return 'the GitHub command line\'s sign-in';
   if (/(^|\/)\.docker\/config\.json$/i.test(path)) return 'Docker\'s sign-in';
+  if (/(^|\/)\.kube\/config$/i.test(path)) return 'the Kubernetes sign-in';
   if (/^application_default_credentials\.json$/i.test(base) || /(^|\/)gcloud\/(credentials\.db|access_tokens\.db|legacy_credentials)(\/|$)/i.test(path)) return 'the Google Cloud sign-in';
-  return '';
+  // git names a file of a commit as "HEAD:.env": what stands after the last ":" is a name of its own.
+  return path.includes(':') ? secretFileKind(path.slice(path.lastIndexOf(':') + 1)) : '';
 }
 
 /** Text as one line. */
@@ -65,17 +69,17 @@ function splitPath(p) {
 const rootOf = (ctx) => ctx.state.root || ctx.event.cwd || '';
 
 // Words that run the command after them, and the options of theirs that take a value (review R3).
-const WRAPPERS = new Set(['sudo', 'env', 'command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'timeout', 'stdbuf', 'xargs']);
+const WRAPPERS = new Set(['sudo', 'doas', 'env', 'command', 'builtin', 'exec', 'nohup', 'setsid', 'time', 'nice', 'ionice', 'timeout', 'stdbuf', 'xargs', 'busybox', 'winpty']);
 
 const WRAPPER_ARGS = {
-  nice: /^-n$/, timeout: /^-(s|k)$|^--(signal|kill-after)$/, sudo: /^-(u|g|C|D|h|p|r|t|U)$/, env: /^-(u|C)$|^--(unset|chdir)$/,
+  nice: /^-n$/, timeout: /^-(s|k)$|^--(signal|kill-after)$/, sudo: /^-(u|g|C|D|h|p|r|t|U)$/, env: /^-(u|C)$|^--(unset|chdir)$/, doas: /^-(u|C)$/, ionice: /^-(c|n)$/,
   xargs: /^-(n|L|I|P|s|d|E|a)$|^--(max-args|max-lines|replace|max-procs|max-chars|delimiter|eof|arg-file)$/, stdbuf: /^-(i|o|e)$/,
 };
 
 // Shell words in front of a command: "if git push; then ...", "{ git push; }", "! git push".
 const KEYWORDS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}']);
 
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
+export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 
 // powershell's options that take a value, before its command.
 const PS_ARGS = /^-(ExecutionPolicy|ep|ex|WindowStyle|w|win|Version|v|WorkingDirectory|wd|ConfigurationName|config|OutputFormat|of|o|InputFormat|if|inp|PSConsoleFile|psc|EncodedCommand|e|ec|enc)$/i;
@@ -132,20 +136,21 @@ function substEnd(s, open) {
  * A command line → its simple commands, each as words: cut at ; & | ( ) newlines, $( and backticks (in PowerShell a
  * backtick escapes), quotes taken off. A heredoc's body ("<<EOF ... EOF") and a PowerShell here-string ("@' ... '@") are
  * data, never commands (review R1). A redirect's file is no word of the command: each command array carries it, not
- * enumerable, as `out` (written by > or >>) or `in` (read by <); "2>&1" is no file. A command inside "$( )", bash -c,
- * sh -c, eval, Invoke-Expression, powershell (with or without -Command), cmd /c or wsl is read too, three deep at most.
+ * enumerable, as `out` (written by > or >>) or `in` (read by <), and `here` when a heredoc is its input; "2>&1" is no
+ * file. A command inside "$( )", bash -c, sh -c, eval, Invoke-Expression, powershell (with or without -Command), cmd /c
+ * or wsl is read too, three deep at most.
  * A sieve, said so in part 1b: it reads the command a model writes plainly, not one built to hide.
  */
 export function shellCommands(command, { powershell = false } = {}, depth = 0) {
   const s = String(command ?? '');
   const out = [], inner = [];
-  let words = [], outs = [], ins = [], w = '', inWord = false, q = null, redir = null, pending = [];
+  let words = [], outs = [], ins = [], here = false, w = '', inWord = false, q = null, redir = null, pending = [];
   const endWord = () => {
     if (inWord) { if (redir === 'out') outs.push(w); else if (redir === 'in') ins.push(w); else if (redir !== 'fd') words.push(w); redir = null; }
     w = '';
     inWord = false;
   };
-  const endCmd = () => { endWord(); if (words.length || outs.length || ins.length) out.push({ words, outs, ins }); words = []; outs = []; ins = []; redir = null; };
+  const endCmd = () => { endWord(); if (words.length || outs.length || ins.length) out.push({ words, outs, ins, here }); words = []; outs = []; ins = []; here = false; redir = null; };
   const esc = powershell ? '`' : '\\';
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
@@ -183,8 +188,8 @@ export function shellCommands(command, { powershell = false } = {}, depth = 0) {
     if (c === '\n' && pending.length) { endCmd(); for (const h of pending) { const from = i + 1; i = heredocEnd(s, from, h); if (h.shell) inner.push(s.slice(from, i)); } pending = []; continue; }
     if (!powershell && c === '<' && s[i + 1] === '<') {
       const h = heredocWord(s, i);
-      // A heredoc fed to a shell ("bash <<'EOF'") is a script: its body is read as commands, not data.
-      if (h) { endWord(); h.shell = SHELLS.has(progName(unwrap(words)[0])); pending.push(h); i = h.end - 1; continue; }
+      // A heredoc fed to a shell ("bash <<'EOF'") is a script: its body is read as commands, not data. "3<<EOF" is no input.
+      if (h) { if (inWord && /^[1-9]\d*$/.test(w) && /\d/.test(s[i - 1])) { w = ''; inWord = false; } else { endWord(); here = true; } h.shell = SHELLS.has(progName(unwrap(words)[0])); pending.push(h); i = h.end - 1; continue; }
       if (s[i + 2] === '<') { endWord(); redir = 'fd'; i += 2; continue; }
     }
     if (c === '>' || c === '<' || (c === '&' && s[i + 1] === '>')) {
@@ -207,6 +212,7 @@ export function shellCommands(command, { powershell = false } = {}, depth = 0) {
     if (!words2.length && !cmd.outs.length) continue;
     Object.defineProperty(words2, 'out', { value: cmd.outs });
     Object.defineProperty(words2, 'in', { value: cmd.ins });
+    Object.defineProperty(words2, 'here', { value: cmd.here });
     all.push(words2);
     if (depth >= 3 || !words2.length) continue;
     const prog = progName(words2[0]);
