@@ -1761,12 +1761,22 @@ chosen() {
   record "clone-$CID" sent "$all" "$sent" "$stale" "$over" "$quiet"
 }
 
+# How many bytes the lists of one report may take together. The room takes 512 KB in all (server/app.mjs), and refuses a
+# larger report whole: after each start of the server it asks for every list in full, 32 of up to 512 paths, and a clone
+# with that much sent more, was refused, and tried the same again an hour later, so nobody heard of that computer's
+# unmerged work (job ps1; the server's black box showed it on 2026-12-24).
+REPORT_MOST=400000
+# The bytes of SL, into BYTES: a letter may be more than one.
+bytes_of() { local LC_ALL=C; BYTES=${#SL}; }
+
 # One report to the room, for every worktree: in full when the room may not have its list, else its
-# hash alone. Sets NEED to the worktrees the room asks for in full. The room's answer is kept as it
+# hash alone. Sets NEED to the worktrees the room asks for in full, and LATER to how many lists this report
+# left for the next one (REPORT_MOST): the room keeps what it knew of those. The room's answer is kept as it
 # came, but for when each was last reported, which changes at every pass.
 report() {
-  local wt hash head gd sent code etag='' line rest who other since ids role='' mode='' ver='' at='' n=0 answer send q stops
+  local wt hash head gd sent code etag='' line rest who other since ids role='' mode='' ver='' at='' n=0 answer send q stops full=0 later=0
   NEED=''
+  LATER=0
   # A report the room refused as it was (too big, say) is not sent again for an hour: sent in full
   # every pass, it was refused every pass (the review's P6).
   if [ -f "$c/refused-at" ]; then
@@ -1807,8 +1817,12 @@ report() {
     if [ "$sent" = "$hash" ]; then
       printf 'w%s%s%s%s%ssame%s' "$TAB" "$wt" "$TAB" "$hash" "$TAB" "$NL" >> "$TMP/report"
     else
+      slurp "$c/w/$wt$q"
+      bytes_of
+      if [ "$full" -gt 0 ] && [ $((full + BYTES)) -gt "$REPORT_MOST" ]; then n=$((n - 1)); later=$((later + 1)); continue; fi
+      full=$((full + BYTES + 1))
       printf 'w%s%s%s%s%sfull%s' "$TAB" "$wt" "$TAB" "$hash" "$TAB" "$NL" >> "$TMP/report"
-      cat "$c/w/$wt$q" >> "$TMP/report"
+      [ -n "$SL" ] && printf '%s%s' "$SL" "$NL" >> "$TMP/report"
       printf '%s%s%s%s' "$wt" "$TAB" "$hash" "$NL" >> "$TMP/full"
     fi
   done
@@ -1822,6 +1836,7 @@ report() {
       [ "$SENTWITH" = "$yes" ] || { SENTWITH="$yes"; put "$c/sentwith" "$yes"; }
       # The room has every list sent in full now.
       while IFS="$TAB" read -r wt hash; do keep "$c/w/$wt.sent" "$hash"; done < "$TMP/full"
+      LATER=$later
       if [ "$code" = 200 ]; then
         : > "$TMP/heard"
         slurp "$TMP/answer"
@@ -2243,6 +2258,12 @@ pass() {
     for id in $NEED; do rm -f "$c/w/$id.sent"; done
     report
   fi
+  # What one report could not hold goes right after it, a few reports a pass: the room counts 20 a minute.
+  for id in 1 2 3 4 5 6; do
+    [ "$LATER" -gt 0 ] || break
+    log "presence: $LATER worktree(s) more than one report holds; they go in the next"
+    report
+  done
   [ -n "$base" ] && [ -z "$shallow" ] && table
   # The newest table, though the base may have moved since (it is built at most once a day); the
   # record says which base it was built from.

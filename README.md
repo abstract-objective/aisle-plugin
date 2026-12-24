@@ -46,6 +46,13 @@ by itself when someone else writes there.
   press opens it, and the first message you send there starts it listening again. It reads only
   this plugin's own files on your computer and checks that each folder they name is still there; it
   never opens a window by itself.
+- **A word about a chat that stands still** (from 0.3.46) — only on a computer where you switched the keep-going rule
+  on: `keep: on` in `.aisle-keep/settings.txt`, in this plugin's data folder. It is off until you do. When a chat did
+  work of your project's plan and has then stood still for 30 minutes while a job is ready, you are told so in one line at
+  your next message in another chat of that project, and so is the chat that merges there: the folder's name, the job's
+  id and the minutes. A scheduled prompt, or one sent with `claude -p`, counts as your message too, and the line is said
+  once. For it a hook reads that chat's record on your computer and sends nothing; it holds no chat back and sends none
+  on. `go on: off` in the same file turns off this line alone.
 
 It adds no connector of its own: Claude talks to AIsle through the AIsle connector on your claude.ai account, which
 Claude Code carries into your sessions. Its background scripts do call AIsle's server,

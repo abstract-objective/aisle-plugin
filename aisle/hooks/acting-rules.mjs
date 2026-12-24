@@ -33,7 +33,7 @@
 // fixed forms, or asks for one read_chat by number, and no room message's words; but the messages that read_chat returns
 // reach that turn, where only the Acting line's words keep the never list. (Marking it would refuse the foreman's own
 // Send: post; test/acting-plugin.test.mjs pins this paragraph and the wake text.)
-import { shellCommands, progName, gitSub, positional, pushIn, readWords, secretFileKind, diffSecretHits, gitNamesNpmrc, KEY_SHAPE, SHELLS, cut } from './acting-shell.mjs';
+import { shellCommands, progName, gitSub, positional, pushIn, readWords, secretFileKind, diffSecretHits, gitNamesNpmrc, KEY_SHAPE, SHELLS, INPUT, cut } from './acting-shell.mjs';
 
 /** The plugin's own files for the mode, by the start of their names. */
 export const ACTS_FILE = 'aisle-acts';
@@ -153,7 +153,7 @@ const INSTALLS = new Map(Object.entries({
   brew: /^(install|upgrade|reinstall|tap)$/, winget: /^(install|upgrade|import)$/, choco: /^(install|upgrade)$/, scoop: /^(install|update)$/,
   apt: /^(install|upgrade|full-upgrade)$/, 'apt-get': /^(install|upgrade|dist-upgrade)$/, dnf: /^(install|upgrade)$/, yum: /^(install|update)$/,
   apk: /^(add|upgrade)$/, zypper: /^(install|in|update|up|dist-upgrade|dup)$/, snap: /^(install|refresh)$/,
-  composer: /^(require|install|update)$/, dotnet: /^(add|tool)$/, nuget: /^install$/, deno: /^(install|add)$/, mvn: /^install$/,
+  composer: /^(require|install|update)$/, dotnet: /^(add|tool)$/, nuget: /^install$/, deno: /^(install|i|add|x)$/, mvn: /^install$/,
 }));
 /** Installs whose verb is two words: "npm audit fix", "npm init vite", "yarn workspace web add", "conda env create". */
 const INSTALL_LINE = /^(npm audit fix|(npm|pnpm|bun) init [^ ]+|yarn workspace [^ ]+ (add|install|upgrade|up|dlx|link)|(conda|mamba|micromamba) env (create|update))( |$)/;
@@ -214,15 +214,22 @@ export function otherAppRead(tool, input = {}) {
 const URL_CARRIES = (url) => /[?#]/.test(String(url ?? ''));
 const REMOTES = new Set(['ssh', 'scp', 'sftp', 'rsync', 'mosh', 'plink', 'pscp']);
 const CLAUDE_CONFIG = (p) => /(^|[\\/])\.claude[\\/]settings(\.local)?\.json$|(^|[\\/])\.claude\.json$|(^|[\\/])\.mcp\.json$/i.test(String(p ?? ''));
-const PIPED_RUN = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|\n]*\|\s*(sudo\s+)?(sh|bash|zsh|dash|ksh|pwsh|powershell|iex|invoke-expression|python3?|node|perl|ruby)\b/i;
-const EVAL_DOWNLOAD = /\b(iex|invoke-expression)\b[\s\S]*\b(downloadstring|iwr|irm|invoke-webrequest|invoke-restmethod|net\.webclient)\b|\b(bash|sh)\s+(-c\s+)?["']?\$\(\s*(curl|wget)\b|\b(bash|sh)\s+<\s*\(\s*(curl|wget)\b/i;
+const FETCH = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b/i;
+const RUNS_NEXT = /^\s*(sudo\s+)?(sh|bash|zsh|dash|ksh|pwsh|powershell|iex|invoke-expression|python3?|node|perl|ruby)\b/i;
+const EVALS = /\b(iex|invoke-expression)\b/i;
+const PS_FETCH = /\b(downloadstring|iwr|irm|invoke-webrequest|invoke-restmethod|net\.webclient)\b/i;
+const EVAL_DOWNLOAD = /\b(bash|sh)\s+(-c\s+)?["']?\$\(\s*(curl|wget)\b|\b(bash|sh)\s+<\s*\(\s*(curl|wget)\b/i;
+/** Whether a command's own text runs a download: "curl ... | sh", "iex (irm ...)", "bash -c "$(curl ...)"". Each part of the text is read once, however long it is. */
+function runsInText(command) {
+  if (command.split('|').some((part, k, all) => k > 0 && RUNS_NEXT.test(part) && FETCH.test(all[k - 1].slice(all[k - 1].lastIndexOf('\n') + 1)))) return true;
+  const evals = EVALS.exec(command);
+  return EVAL_DOWNLOAD.test(command) || (evals !== null && PS_FETCH.test(command.slice(evals.index)));
+}
 /** Programs that fetch an address, and PowerShell's own calls that do. */
 const DOWNLOADERS = new Set(['curl', 'wget', 'wget2', 'aria2c', 'iwr', 'irm', 'invoke-webrequest', 'invoke-restmethod']);
 const NET_CALL = /\b(downloadstring|downloaddata|net\.webclient)\b/i;
 /** Interpreters that run what reaches them on their input when the command names no script. */
 const INTERPRETERS = /^(python[\d.]*|py|pypy3?|node|perl|ruby|php)$/;
-/** A script's name that stands for the input itself. */
-const INPUT = /^(-|\/dev\/(stdin|fd\/\d+)|\/proc\/self\/fd\/\d+)$/;
 /** A text run as commands whose own first word, or the first after a ";", is a substitution or a variable: bash -c "$(...)". */
 const RUNS_A_VALUE = /(^|[;&|(\n])\s{0,99}["']?(\$\(|`|\$\{?[A-Za-z_]\w*\}?(?=["'\s;&|)]|$))/;
 
@@ -237,10 +244,10 @@ function runsWhatItGets(w) {
   const prog = progName(w[0]);
   const rest = w.slice(1);
   if (prog === 'eval' || prog === 'iex' || prog === 'invoke-expression' || /^\[scriptblock\]::create$/i.test(w[0])) return true;
-  if (w.here || w.in?.length) return false;
+  if (w.here) return false;
   if (prog === '.' || prog === 'source') return !rest.length || INPUT.test(rest[0]);
   if (prog === 'powershell' || prog === 'pwsh') return rest.includes('-') || !rest.length;
-  if (prog === 'bun' || prog === 'deno') return rest[0] === 'run' && rest.slice(1).includes('-');
+  if (prog === 'bun' || prog === 'deno' || prog === 'uv') return rest.includes('run') && rest.includes('-');
   if (INTERPRETERS.test(prog)) {
     const script = rest.find((a) => a === '-' || !a.startsWith('-'));
     return script !== undefined ? INPUT.test(script) : rest.every((a) => /^-[a-zA-Z]+$/.test(a) && !/[cehmnpEvV]/.test(a));
@@ -248,7 +255,7 @@ function runsWhatItGets(w) {
   if (!SHELLS.has(prog) && prog !== 'fish' && prog !== 'ash') return false;
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
-    if (/^-[a-z]*c[a-z]*$/i.test(a)) return !(rest[i + 1] ?? '').trim() || RUNS_A_VALUE.test(rest[i + 1]);
+    if (/^-[a-z]*c[a-z]*$/i.test(a)) return !(rest[i + 1] ?? '').trim() || RUNS_A_VALUE.test(rest[i + 1].replace(/[^\S\n]+/g, ' '));
     if (/^-[a-z]*s[a-z]*$/i.test(a)) return true;
     if (/^[-+][a-z]*o$/i.test(a) || /^--(rcfile|init-file)$/.test(a)) { i++; continue; }
     if (a === '-' || !/^[-+]/.test(a)) return INPUT.test(a);
@@ -266,8 +273,9 @@ const READERS = new Set(['cat', 'tac', 'type', 'more', 'less', 'head', 'tail', '
 const FILE_WRITERS = new Set(['tee', 'set-content', 'sc', 'add-content', 'ac', 'out-file', 'new-item', 'ni']);
 /** A word that names a dot-file, or a file in a dot-folder of sign-ins, by a pattern: ".e*", "~/.aws/cred*". */
 const DOT_GLOB = (word) => /[*?[]/.test(word) && (/^\.[^\\/]*$/.test(String(word).split(/[\\/]/).pop()) || /(^|[\\/])\.(ssh|aws|docker|gnupg|config)[\\/]/i.test(word));
-/** A reader whose file is named by a substitution: "cat $(echo .env)", "cat `ls .e*`". */
-const READ_SUBST = /(^|[\s;&|(!{])(cat|tac|type|more|less|head|tail|bat|nl|od|xxd|strings|base64|get-content|gc|cp|source|grep|egrep|fgrep|rg|findstr|select-string)(\.exe)?\s[^;&|\n]*(\$\(|`|<\()/i;
+const READS = /(^|[\s(!{])(cat|tac|type|more|less|head|tail|bat|nl|od|xxd|strings|base64|get-content|gc|cp|source|grep|egrep|fgrep|rg|findstr|select-string)(\.exe)?\s/i;
+/** Whether a reader's file is named by a substitution: "cat $(echo .env)", "cat `ls .e*`". Each part of the text is read once. */
+const readsASubst = (command) => command.split(/[;&|\n]/).some((part) => { const m = READS.exec(part); return m !== null && /\$\(|`|<\(/.test(part.slice(m.index + m[0].length)); });
 /** The plugin's own files for the mode, named anywhere in a command (inside node -e or python -c code too). */
 const NAMES_MINE = new RegExp(`${ACTS_FILE}|${WOKE_PREFIX}|${ACT_YES_PREFIX}`, 'i');
 /** Commands that only read or list what they name. */
@@ -279,6 +287,29 @@ const SECRET_TEXT = [KEY_SHAPE, /\bsk-(ant-|proj-)?[A-Za-z0-9_-]{20,}/, /\bgh[po
 /** A word that names a file rather than a branch: "./x", "src/", "*.js", "src/app.js"; not "main", "v1.2" or "1.2.x". */
 const FILE_NAME = /^(\.\.?\/|:)|\/$|[*?]|\.(?!x$)[A-Za-z]\w{0,9}$/;
 
+/** Programs whose "run" may be given an address, and their options that take the next word as a value. */
+const RUN_VALUES = new Map([
+  ['deno', /^(-c|-L|--(config|import-map|lock|log-level|cert|location|seed|ext|preload))$/],
+  ['uv', /^(-p|--(python|env-file|project|directory|group|extra|package|index-url|default-index|config-file|cache-dir|color))$/],
+]);
+/**
+ * Whether "deno run" or "uv run" is given an address: as its script, the first word after the verb that is no option and no
+ * option's value, or as such a value before it (a module to load first, a map of modules). --location only names a page.
+ */
+function runsAnAddress(prog, rest) {
+  const values = RUN_VALUES.get(prog);
+  if (!values) return false;
+  const words = rest.flatMap((a) => { const k = a.indexOf('='); return k > 0 && values.test(a.slice(0, k)) ? [a.slice(0, k), a.slice(k + 1)] : [a]; });
+  const isAddress = (a = '') => /^(https?|jsr|npm):/i.test(a);
+  for (let k = 0, verb = false; k < words.length; k++) {
+    const a = words[k];
+    if (values.test(a)) { k++; if (a !== '--location' && isAddress(words[k])) return true; }
+    else if (!verb && /^(run|serve|test|bench)$/.test(a)) verb = true;
+    else if (!a.startsWith('-')) return isAddress(a);
+  }
+  return false;
+}
+
 /** One shell command (gate.mjs's words) → what of it a woken turn never does, or ''. */
 function commandNever(w) {
   const prog = progName(w[0]);
@@ -288,15 +319,17 @@ function commandNever(w) {
     const { sub, args, before } = gitSub(w);
     const flags = args.map((a) => a.toLowerCase());
     const gp = positional(args).map((a) => a.toLowerCase());
-    // Git takes a long option cut short too: "--amen" is --amend.
-    const long = (name) => flags.some((a) => a.length > 2 && name.startsWith(a.split('=')[0]));
+    // Git takes a long option cut short too: "--amen" is --amend. A text that starts with "=" or "-" is no option.
+    const long = (name) => flags.some((a) => /^--[a-z]/.test(a) && name.startsWith(a.split('=')[0]));
+    // Of "-r", "--rebase", "--rebase=false" and "--no-rebase" git takes the last.
+    const rebase = flags.filter((a) => a === '-r' || /^--(no-)?reb/.test(a)).pop();
     if (sub === 'push' || sub === 'send-pack' || sub === 'http-push' || (sub === 'subtree' && gp[0] === 'push')) return 'a git push';
     // An alias defined for this one run, or in the repo's own settings, could stand for any of the never list.
     if (before.some((a, k) => (a === '-c' && /^alias\./i.test(before[k + 1] ?? '')) || /^-calias\./i.test(a))) return 'a git alias set for one run';
     if (sub === 'config' && args.some((a) => /^alias\./i.test(a)) && !flags.some((f) => /^(--get|--get-all|--get-regexp|-l|--list)$/.test(f)) && !/^(get|list)$/.test(gp[0] ?? '')) return 'defining a git alias';
     if (sub === 'reset') return 'git reset';
     if (sub === 'clean') return 'git clean';
-    if (sub === 'rebase' || (sub === 'pull' && (flags.includes('-r') || (long('--rebase') && !flags.includes('--rebase=false')) || before.some((a) => /^(-c)?pull\.rebase=(?!false$)/i.test(a))))) return 'a rebase';
+    if (sub === 'rebase' || (sub === 'pull' && (rebase ? !/^--no-|=false$/.test(rebase) : before.some((a) => /^(-c)?pull\.rebase=(?!false$)/i.test(a))))) return 'a rebase';
     if (sub === 'filter-branch' || sub === 'filter-repo' || sub === 'replace') return 'a history rewrite';
     if (sub === 'commit' && long('--amend')) return 'a history rewrite (commit --amend)';
     if (sub === 'checkout' && (flags.includes('--') || flags.includes('-f') || long('--force') || flags.includes('.'))) return 'a checkout that throws away changes';
@@ -327,8 +360,8 @@ function commandNever(w) {
   const install = installOf(prog, rest);
   if (install) return `${install}: adding or updating a dependency, or running an install script`;
   if (RUNNERS.has(prog)) return `${prog}, which downloads a package and runs it`;
-  if (prog === 'go' && pos[0] === 'run' && rest.some((a) => /^[\w-]+(\.[\w-]+)+\/\S*@\S+$/.test(a))) return 'go run of a module by its version, which downloads it and runs it';
-  if (prog === 'deno' && /^(https?|jsr|npm):/.test((/^(run|serve|test|bench)$/.test(pos[0] ?? '') ? pos[1] : pos[0]) ?? '')) return 'deno run of an address, which downloads it and runs it';
+  if (prog === 'go' && pos.includes('run') && rest.some((a) => /^[\w-]+(\.[\w-]+)+\/\S*@\S+$/.test(a))) return 'go run of a module by its version, which downloads it and runs it';
+  if (runsAnAddress(prog, rest)) return `${prog} run of an address, which downloads it and runs it`;
   if (prog === 'gh' && ((pos[0] === 'pr' && /^(create|merge|close|edit|comment|review)$/.test(pos[1] ?? '')) || (pos[0] === 'repo' && /^(create|delete|edit|fork|rename|archive)$/.test(pos[1] ?? ''))
     || (pos[0] === 'workflow' && pos[1] === 'run') || pos[0] === 'secret' || pos[0] === 'auth' || (pos[0] === 'api' && rest.some((a) => /^(-X|--method|-f|-F|--field|--raw-field|--input)$|^-X.|^-[fF].|^--(method|field|raw-field|input)=/.test(a))))) return `gh ${pos.slice(0, 2).join(' ')}, which acts outside this computer`;
   if (REMOTES.has(prog)) return `${prog}, which reaches another computer`;
@@ -392,16 +425,14 @@ export function wokenDecision(tool, input = {}, lift = LIFT, { aisleServers = []
   if (!SHELL_TOOLS.test(tool)) return ALLOW;
   const command = String(input.command ?? '');
   if (KEY_SHAPE.test(command)) return no('a command that holds an AIsle key');
-  if (PIPED_RUN.test(command) || EVAL_DOWNLOAD.test(command)) return no('running a download in a shell');
   const cmds = shellCommands(command, { powershell: tool === 'PowerShell' });
-  if (runsADownload(command, cmds)) return no('running a download in a shell');
+  if (runsInText(command) || runsADownload(command, cmds)) return no('running a download in a shell');
   // A woken turn that names the plugin's own files does so to read them, or not at all: node -e, python -c or chmod
   // could otherwise end its own window (armingWrite reads only the plain writers).
   if (NAMES_MINE.test(command) && cmds.some((w) => !PLAIN_READS.has(progName(w[0])))) return no('a command that names the AIsle plugin\'s own files, other than a plain read of them (cat, ls, Get-Content)');
   // An .npmrc named anywhere in a git command, as the gate refuses it (gitNamesNpmrc); -A and -a go to the commit's scan.
   if (gitNamesNpmrc(command, cmds)) return no(`reading ${secretFileKind('.npmrc')}`);
-  if (tool !== 'PowerShell' && READ_SUBST.test(command)) return no('reading a file named by a substitution (name the file in full)');
-  if (tool === 'PowerShell' && READ_SUBST.test(command.replace(/`/g, ''))) return no('reading a file named by a substitution (name the file in full)');
+  if (readsASubst(tool === 'PowerShell' ? command.replace(/`/g, '') : command)) return no('reading a file named by a substitution (name the file in full)');
   let commit = false;
   for (const w of cmds) {
     for (const o of w.out ?? []) { const kind = secretFileKind(String(o)); if (kind) return no(`writing ${kind}`); }
