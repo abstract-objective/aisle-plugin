@@ -10,12 +10,15 @@
 // read must not stop every chat that has the plugin. But a woken mark that is there and cannot be read holds the guard
 // (a woken turn could make its own mark unreadable to end its window); its refusal then names the file and says to delete
 // it, since the person's writing cannot replace a mark that cannot be written either (the second reader of a12). Once it
-// knows the chat was woken, a commit it cannot scan is refused, and so is a call it cannot judge.
-import { dataFolderFromRoot } from './reopen-rules.mjs';
-import { shellCommands, gitSub, progName, withCwd, SCAN_DIFF } from './acting-shell.mjs';
+// knows the chat was woken, a commit it cannot scan is refused, and so is a call it cannot judge, or a plain "git pull"
+// when git's settings, which say whether it rebases, cannot be read. A guard that breaks, or that takes longer than the app
+// gives a hook for its own work (10 seconds, by the app's reference), is asked once more by its catch, and then such a call waits too.
+import { dataFolderFromRoot, onWindows, hostPath } from './reopen-rules.mjs';
+import { shellCommands, gitSub, gitFolder, foldersTold, POINTED, positional, progName, withCwd, commitTakes, makesCommit, ignoredFirst, lookSteps, LOOK_MS, MARK_MS } from './acting-shell.mjs';
 import { serversFileOf, parseServers } from './allow-rules.mjs';
 import {
   wokeFileOf, actYesFileOf, isWoken, typedMark, isTyped, actYesOf, armingWrite, wokenDecision, commitDecision, unreadableLift,
+  pullAsks, pullRefusal, settingsRebase, PULL_SETTINGS,
 } from './acting-rules.mjs';
 
 /**
@@ -67,26 +70,92 @@ async function aisleServersHere($) {
   }
 }
 
-/** A git commit's staged diff (with -a, the tracked changes too), read in the folder the command runs in. */
-async function commitDiff($, tool, command) {
-  const cwd = await $.session.cwd();
-  const cmds = withCwd(shellCommands(command, { powershell: tool === 'PowerShell' }), { event: { cwd }, state: {} });
-  let out = '';
-  for (const { w, cwd: at } of cmds) {
-    if (progName(w[0]) !== 'git' || gitSub(w).sub !== 'commit') continue;
-    const { args, before } = gitSub(w);
-    const dirAt = before.indexOf('-C');
-    const dir = dirAt >= 0 && before[dirAt + 1] ? before[dirAt + 1] : at;
-    const run = async (argv) => {
-      const r = await $.process.run(['git', '-C', dir, ...argv], { timeoutMs: 15_000 });
-      if (r.exitCode !== 0) throw new Error('git diff failed');
+/**
+ * The git commands of a line, each with the folder it runs in and a way to ask git there; `none`: the exit code that says "nothing found". `stands`: whether that folder is there yet.
+ * `takes` and `paths`: what a commit of the line takes beside what is staged (commitTakes). Git is started without the shell here, so on Windows Git Bash's "/c/..." is told as "C:/...".
+ * A folder that a git command names by itself (-C, --git-dir) and that the line does not tell is null and never the chat's own: a commit there cannot be checked, so it waits, and a pull there is asked nothing.
+ * `sure`: whether nothing before the command leaves it open where the shell stands by then (foldersTold).
+ */
+async function gitsOf($, tool, command) {
+  const cwd = await $.session.cwd(), told = (p) => hostPath(p, tool !== 'PowerShell' && onWindows($.plugin.root));
+  const cmds = withCwd(shellCommands(command, { powershell: tool === 'PowerShell' }), { event: { cwd }, state: {} }), words = cmds.map((c) => c.w), sure = foldersTold(command, words), pointed = POINTED.test(command), gits = [];
+  cmds.forEach(({ w, cwd: from }, at) => {
+    if (progName(w[0]) !== 'git') return;
+    const git = gitSub(w), to = gitFolder(git, from, pointed), dir = to === null ? null : told(to);
+    const stands = async () => { try { return dir !== null && (dir === cwd || (await $.fs.exists(dir))); } catch { return true; } };
+    gits.push({ w, at, dir, sure: sure[at], ...git, stands, ask: async (argv, none = 0) => {
+      const r = await $.process.run(['git', '-C', dir, ...argv], { timeoutMs: LOOK_MS });
+      if (r.exitCode !== 0 && r.exitCode !== none) throw new Error(`git ${argv[0]} failed`);
       return String(r.stdout ?? '');
-    };
-    out += await run([...SCAN_DIFF, '--cached']);
-    if (args.some((a) => a === '-a' || a === '--all' || /^-[a-zA-Z]*a[a-zA-Z]*$/.test(a))) out += await run([...SCAN_DIFF]);
-  }
-  return out;
+    } });
+  });
+  const { takes, paths, ended } = commitTakes(words);
+  // (Windows PowerShell writes behind a .gitignore in letters that git cannot read.)
+  return { gits, takes, ended, paths: paths.map((p) => ({ ...p, path: told(p.path) })), cwd, ignored: tool === 'PowerShell' ? [] : ignoredFirst(command, words) };
 }
+
+/** lookSteps run in one folder until `end`, by the app's hands: git, and the files read piece by piece. */
+async function lookIn($, dir, end, what) {
+  let top = null;
+  const run = async (until, ...args) => {
+    const r = await $.process.run(['git', '-C', dir, ...args], { timeoutMs: Math.max(1, until - (await nowOf($))) });
+    return r.isStdoutTruncated ? { much: true } : { code: r.exitCode, out: String(r.stdout ?? '') };
+  };
+  const answer = async ({ git, head, file, from, size, brief }) => {
+    const until = end + (brief ? MARK_MS : 0);
+    if ((await nowOf($)) >= until) return { late: true };
+    // The folder that git's names start from. Without it no file can be read, so nobody could look.
+    if (file && top === null) { const a = await run(until, 'rev-parse', '--show-toplevel'); if (a.code !== 0) throw new Error('git rev-parse failed'); top = a.out.trim(); }
+    try {
+      if (!file) return await run(until, ...(git ?? ['rev-parse', '-q', '--verify', `${head}^{}`]));
+      return { code: 0, out: String(await $.fs.read(`${top}/${file}`, { offset: from, length: size })) };
+    } catch { return (await nowOf($)) >= until ? { late: true } : {}; }
+  };
+  const steps = lookSteps(what);
+  let step = steps.next();
+  while (!step.done) step = steps.next(await answer(step.value));
+  return step.value;
+}
+
+/** What the commits of a line would take, looked through for secrets as the worker's gate does it, in one time for all: the first answer of lookSteps that is not clean, else { hits: 0 }; undefined: nobody can tell. */
+async function commitLook($, { gits, takes, paths, ended, cwd, ignored }) {
+  const end = (await nowOf($)) + LOOK_MS, made = gits.filter((g) => makesCommit(g)), places = new Map();
+  if (made.some((g) => g.dir === null)) return undefined;
+  const place = (dir) => places.get(dir) ?? places.set(dir, { commit: false, takes: '', paths: [] }).get(dir);
+  // A commit whose folder the line leaves open is looked at where its words lead and where the line starts.
+  const spots = new Set(made.flatMap((g) => (g.sure ? [g.dir] : [g.dir, cwd])));
+  for (const dir of spots) place(dir).commit = true;
+  let all = takes;
+  // Where nobody can tell the folder of a path, or it is not there, all of the disk; and what is forced in is looked for where the line starts and where its words lead.
+  const by = new Map(gits.map((g) => [g.at, g])), stood = new Map();
+  for (const p of made.length ? paths : []) {
+    const { dir, sure, stands } = by.get(p.at), there = stood.get(dir) ?? stood.set(dir, await stands()).get(dir);
+    if (!sure || !there) all = 'disk';
+    for (const to of sure && there ? [dir] : p.forced ? new Set([cwd, there ? dir : cwd]) : []) place(to).paths.push(p);
+  }
+  for (const dir of spots) Object.assign(place(dir), { takes: all, ended, ignored: dir === cwd ? ignored : [] });
+  for (const [dir, what] of places) { const said = await lookIn($, dir, end, what); if (said?.hits !== 0) return said; }
+  return { hits: 0 };
+}
+
+/** Whether git's settings make a plain "git pull" of this line a rebase, on the branch it is on or the line goes to first. */
+async function pullRebases(gits) {
+  let to = null;
+  for (const { w, sub, args, before, stands, ask } of gits) {
+    if (sub === 'checkout' || sub === 'switch') to = positional(args)[0] ?? to;
+    // A folder that is not there yet has no settings to read.
+    if (!pullAsks(w) || !(await stands())) continue;
+    const own = before.map((a) => a.replace(/^-c(?=\w)/, '')).filter((a) => /^(pull|branch)\./i.test(a)).map((a) => a.replace(/(\.(rebase|ff))=/i, '$1 '));
+    // The command's own "--ff" or "--no-ff" goes before the setting pull.ff.
+    if (args.some((a) => /^--(no-)?ff$/.test(a))) own.push('pull.ff true');
+    const lines = [await ask(['config', '--get-regexp', PULL_SETTINGS], 1), ...own].join('\n');
+    if (lines.trim() && settingsRebase(lines, to ?? (await ask(['symbolic-ref', '-q', '--short', 'HEAD'], 1)).trim())) return true;
+  }
+  return false;
+}
+
+/** The refusal of a call that could not be checked; `again` for a guard that broke or was late, where a second try may go through. */
+const unchecked = (lift, again = '') => `AIsle (D118): this call could not be checked, so it waits, in a turn the room woke, in a folder that acts on its own. ${again}${lift ?? 'Your user lifts this by writing to you in this chat.'}`;
 
 /** The guard: the refusal the call gets, or null when it goes ahead. */
 async function guardOf($, e) {
@@ -99,15 +168,27 @@ async function guardOf($, e) {
   const lift = unreadable ? unreadableLift(unreadable) : undefined;
   let d = null;
   try { d = wokenDecision(tool, input, lift, { aisleServers: /^mcp__.+__post_message$/.test(tool) ? await aisleServersHere($) : [] }); } catch { judged = false; }
-  if (!judged) return `AIsle (D118): this call could not be checked, so it waits, in a turn the room woke, in a folder that acts on its own. ${lift ?? 'Your user lifts this by writing to you in this chat.'}`;
+  if (!judged) return unchecked(lift);
   if (d.decision === 'deny') return d.message;
   if (d.decision !== 'scan') return null;
+  let what = 'the commit could not be checked for secrets';
   try {
-    const c = commitDecision(await commitDiff($, tool, input.command), lift);
-    return c.decision === 'deny' ? c.message : null;
+    const line = await gitsOf($, tool, input.command);
+    if (line.gits.some((g) => g.dir === null && makesCommit(g))) what += ', as the line does not tell its folder (write the folder itself behind -C)';
+    const c = commitDecision(await commitLook($, line), lift, input.command);
+    if (c.decision === 'deny') return c.message;
+    what = 'git\'s settings could not be read, and they may make this "git pull" a rebase (--no-rebase or --ff-only goes ahead)';
+    return (await pullRebases(line.gits)) ? pullRefusal(lift).message : null;
   } catch {
-    return `AIsle (D118): the commit could not be checked for secrets, so it waits, in a turn the room woke, in a folder that acts on its own. ${lift ?? 'Your user lifts this by writing to you in this chat.'}`;
+    return `AIsle (D118): ${what}, so it waits, in a turn the room woke, in a folder that acts on its own. ${lift ?? 'Your user lifts this by writing to you in this chat.'}`;
   }
+}
+
+/** What the app asks when the guard broke or outran its time: in a turn the room woke the call waits; in every other, and when the guard had let it go already, it goes. */
+async function guardFailed($, e, next) {
+  if (next.called) return next(e);
+  const { woken, unreadable } = await wokenState($);
+  return woken ? { deny: unchecked(unreadable ? unreadableLift(unreadable) : undefined, 'Try it once more. ') } : next(e);
 }
 
 /** A room id as the plugin's question names it: 36 characters of hex and dashes, in the server's form. */
@@ -157,12 +238,12 @@ async function typed($) {
 }
 
 export const register = (on) => {
-  // The guard. A hook that fails before it knows whether the room woke this chat lets the call go as it came, as the other
-  // modules' do.
+  // The guard. When it fails, its catch asks again whether the room woke this chat: if so the call waits, and where that
+  // cannot be told it goes as it came, as the other modules' do.
   on('tool.call', { tool: GUARDED_TOOLS }, async ($, e, next) => {
     const deny = await guardOf($, e);
     return deny ? { deny } : next(e);
-  }).catch(($, e, next) => next(e));
+  }).catch(guardFailed);
   // The person's own click, read after the app asked them.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const ran = await next(e);

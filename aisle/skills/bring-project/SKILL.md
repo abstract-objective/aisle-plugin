@@ -31,7 +31,7 @@ to: pass it as `room`.
 - Work under way: `git branch -r --no-merged --sort=-committerdate
   --format="%(committerdate:short) %(refname:short)" | head -30`.
 - What is open: `TODO`/`FIXME` counts per folder, the open issues (`gh issue list --limit 50`; if `gh` is not signed
-  in, skip it and say so).
+  in, say so).
 - If an AIsle plan already exists, here or on another branch (`git branch -a --list "*aisle*"`), stop and ask your
   user whether to use it, replace it or add to it. Never write a second, competing plan.
 
@@ -131,7 +131,7 @@ Owner: <your user's name> | goal: "<GOAL.md line 1>" | for: <only me, people I k
   one in, and only that one waits for their line.
 - **A small wish stays small:** one thing that one person or a few will use is 1 to 8 jobs, 24 hours of work at most
   in all; a big project is about 10 to 60. Group the past into a few done jobs per area. First come the jobs without
-  which your user can't do the thing they asked for once, from start to end; the rest waits.
+  which your user can't do the thing they asked for once, from start to end.
 - **Read `FINISHED.md` in this skill's base directory now, and again before anybody says "done":** what a finished
   product can show. Each line that applies is a job, or a check in one's Done when. A small plan gets no job for them,
   only the checks it needs now.
@@ -157,15 +157,16 @@ is done**; what only they can do, what can still break their "never", and what y
 not seen ("Is one of these wrong?"), at most 250 words. For a new project: five short lines, needs-first's page below
 them (not counted); then do its first job, and ask when they next write. The files' own words stay in the files: no
 G0, domain, job id or "0% done", and no sum of hours. For a project that was there before, say also how much is done
-and on what evidence, and the three biggest open jobs, optional and low jobs apart. Ask: "Post this plan, with your
-words in it, to the AIsle room?" On a no, the plan's notes say so: ask no more.
+and on what evidence, and the three biggest open jobs, optional and low jobs apart.
 
-With no room, write the files and stop; every chat in this folder gets the goal from aisle/GOAL.md. A new project goes
-on with its first job.
+Find the room with `whoami`; its `Conversation:` line names it: `(room id <id>)` after the title. One about something
+else is not this project's; of several, ask which. Then: "Post this plan, with your words in it, to the room <title>?"
+On a no, the plan's notes say so: ask no more.
+
+With no room, write the files; every chat in this folder gets the goal from aisle/GOAL.md. A new project goes on with
+its first job, an older one stops here.
 
 On a yes:
-- Find the room with `whoami`; its `Conversation:` line names it: `(room id <id>)` after the title.
-  If the sign-in reaches several rooms, ask which is this project's.
 - Post the plan with the poster this skill carries, `post-plan.sh` in this skill's base directory:
   `bash "${CLAUDE_PLUGIN_ROOT}/skills/bring-project/post-plan.sh" --dir "<the project's folder>" --to-plugin`
   gives the text of each message to the AIsle plugin on this computer and prints two short lines for it. Post each

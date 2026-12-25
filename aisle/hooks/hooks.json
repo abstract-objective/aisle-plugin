@@ -139,12 +139,12 @@
         ]
       },
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Read|Bash|PowerShell|Agent|Task|Workflow",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Read|Bash|PowerShell|Monitor|Agent|Task|Workflow",
         "hooks": [
           {
             "type": "command",
             "command": "[ -e \"$CLAUDE_PROJECT_DIR/.aisle-job\" ] || [ -e .aisle-job ] || exit 0; exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/gate.mjs\" hook",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "continue"
           }
         ]

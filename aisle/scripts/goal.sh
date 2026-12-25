@@ -8,9 +8,13 @@
 #   PreToolUse, an edit (Edit, Write, MultiEdit, NotebookEdit)
 #       the goal again before the edit, at most once every 30 minutes per chat (its session_id)
 #
-# <folder> is the git top level of the hook's cwd, else the cwd. A folder with no aisle/ gets nothing, nor does one whose
+# A chat with a person in it that begins in a folder with no program yet (empty, or only papers and pictures) hears one line
+# instead: a wish for something new has its own skill, new-project (job np0; no_program). Not a chat that goes on (resume,
+# compact), nor a run that nobody answers (claude -p, the SDK).
+#
+# <folder> is the git top level of the hook's cwd, else the cwd. Any other folder with no aisle/ gets nothing, nor does one whose
 # aisle/ is no project's (none of GOAL.md, PLAN.md and ROOM in it: ~/AIsle, which holds rooms' folders). This runs
-# before every edit in every project on the computer, so until it finds an aisle/ folder at or above the cwd it
+# before every edit in every project on the computer, so until it finds a project's aisle/ folder at or above the cwd it
 # uses bash's own commands only (in Git Bash every program started costs 50 to 200 ms: listen.sh's header).
 #
 # The goal is engine goalLine's (engine/aisle/plan.mjs): the first line that is not blank, a heading, a fence, a
@@ -38,6 +42,7 @@ DATA="${CLAUDE_PLUGIN_DATA:-$HOME/.aisle-plugin}"
 GOAL_MOST=200      # PROJECT_GOAL_MOST (engine/aisle/plan.mjs), the chain packet's goal cap
 LINE_MOST=4096     # bytes of a long line taken at a time (long_of), far more than GOAL_MOST needs
 READ_BLOCK=32768   # bytes of GOAL.md read at a time
+PAPERS_MOST=60     # names in a folder that may still be a new project's (no_program)
 READ_MOST=262144   # bytes of GOAL.md read at most, and LINES_MOST its lines looked at: past them nothing is said
 LINES_MOST=32768
 SAY_EVERY=1800     # seconds between two before-edit lines in one chat
@@ -509,6 +514,52 @@ room_of() {
   ROOM_SAID="$ROOM_SAID If an answer says this sign-in is not in that room, tell your user the room's title and the one step the answer names (none named: an invite from whoever runs that room), and never another room's news as this project's."
 }
 
+# $1, a folder: nothing in it yet but papers and pictures, by the names at its top alone. git's folder, Claude Code's, what a
+# new repository starts with and what a computer leaves behind do not count. A folder in it, any other file, or instructions
+# somebody wrote for an assistant may be somebody's work, more than PAPERS_MOST names are an archive, and a folder inside a
+# repository that begins above it (its docs/, say) is that project's, as is one right under a program with no repository
+# (its photos/). A folder that shows not even "." may not be read, and may hold anything. (job np0) An owner who opened a new
+# folder and said "I have a small hair salon ..." got a mock-up or an advice; with one line at the chat's start they are asked
+# first. listen.sh's bring offer asks the same with this function, word for word (test/f19-no-map.test.mjs): one folder, one answer.
+no_program() {
+  local f g n=0 up=$1 seen='' dots='' all
+  shopt -q globskipdots 2>/dev/null && dots=1 && shopt -u globskipdots
+  all=("$1"/.* "$1"/*)
+  [ -z "$dots" ] || shopt -s globskipdots
+  for f in "${all[@]}"; do
+    case ${f##*/} in .|..) seen=1; continue ;; esac
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    (( ++n <= PAPERS_MOST )) || return 1
+    case ${f##*/} in
+      .claude)
+        for g in CLAUDE.md rules skills agents commands; do [ ! -e "$f/$g" ] || return 1; done
+        continue ;;
+      .git|.gitignore|.gitattributes|LICENSE|.DS_Store|desktop.ini|Thumbs.db) continue ;;
+      [cC][lL][aA][uU][dD][eE].[mM][dD]|[cC][lL][aA][uU][dD][eE].[lL][oO][cC][aA][lL].[mM][dD]|[aA][gG][eE][nN][tT][sS].[mM][dD]|GEMINI.md|SKILL.md) return 1 ;;
+    esac
+    [ -f "$f" ] || return 1
+    case $f in
+      *.[mM][dD]) ;;
+      *.[tT][xX][tT]|*.[pP][dD][fF]|*.[rR][tT][fF]|*.[cC][sS][vV]|*.[dD][oO][cC]|*.[dD][oO][cC][xX]|*.[oO][dD][tTsS]) ;;
+      *.[xX][lL][sS]|*.[xX][lL][sS][xX]|*.[pP][pP][tT]|*.[pP][pP][tT][xX]|*.[mM][pP][34]|*.[mM]4[aA]|*.[mM][oO][vV]) ;;
+      *.[jJ][pP][gG]|*.[jJ][pP][eE][gG]|*.[pP][nN][gG]|*.[gG][iI][fF]|*.[wW][eE][bB][pP]|*.[hH][eE][iI][cC]) ;;
+      *) return 1 ;;
+    esac
+  done
+  [ -n "$seen" ] || return 1
+  # A network share ends at //server/share: asking the server for a share called ".git" takes two seconds.
+  while [[ $up == //*/*/* || ( $up == */* && $up != //* ) ]]; do
+    up=${up%/*}
+    for g in .git .hg .svn; do [ ! -e "$up/$g" ] || return 1; done
+  done
+  # With no repository it is the folder right above, but not the server of a share.
+  [[ $1 == //* && $1 != //*/*/* ]] && return 0
+  for g in index.html package.json pyproject.toml requirements.txt composer.json Cargo.toml go.mod pom.xml; do
+    [ ! -e "${1%/*}/$g" ] || return 1
+  done
+  return 0
+}
+
 # The hook's input, its folder, and what it says. Every way out is exit 0.
 main() {
   local input='' re ev sid now last stamp cwd p found='' top dir text
@@ -544,15 +595,26 @@ main() {
   fi
   [ -n "$cwd" ] || cwd=$PWD
 
-  # No aisle/ at or above the cwd: neither the top level nor the cwd has one, so nothing to say, and no program
-  # was started to learn it.
+  # No project's aisle/ at or above the cwd: neither the top level nor the cwd has one, so nothing to say, and no program
+  # was started to learn it. ~/AIsle, with the rooms' folders in it, is none (on Windows and a Mac "AIsle" is "aisle"), and a
+  # network share ends at //server/share.
   p=$cwd
   while [ "$p" != "${p%/}" ]; do p=${p%/}; done
   while :; do
-    if [ -d "$p/aisle" ]; then found=1; break; fi
-    case $p in */*) p=${p%/*} ;; *) break ;; esac
+    if [ -d "$p/aisle" ] && { [ -e "$p/aisle/GOAL.md" ] || [ -e "$p/aisle/PLAN.md" ] || [ -e "$p/aisle/ROOM" ]; }; then found=1; break; fi
+    case $p in //*/*/*) p=${p%/*} ;; //*) break ;; */*) p=${p%/*} ;; *) break ;; esac
   done
-  [ -n "$found" ] || return 0
+  if [ -z "$found" ]; then
+    [ "$ev" = SessionStart ] && [ -d "$cwd" ] || return 0
+    # Not again to a chat that goes on: resumed, or its context made short, it may be building elsewhere by now. Nor to a run
+    # that nobody answers: questions would be all it does. One that a chat of the desktop app starts carries the app's mark;
+    # there Claude Code itself says that nobody attends (seen on 2.1.355; an older one says nothing).
+    re='"source"[[:space:]]*:[[:space:]]*"(resume|compact)"'
+    [[ $input =~ $re || ${CLAUDE_CODE_ENTRYPOINT:-} == sdk* || ${CLAUDE_CODE_SESSION_ATTENDED:-1} == 0 ]] && return 0
+    no_program "${cwd%/}" || return 0
+    printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}' "$ev" 'AIsle: there is no program in this folder yet. If your user says what they want built or what their work needs, load the skill aisle:new-project before you write a file or choose tools. For a question or a command, just answer. One small thing (a script, a page, a text, a table, a picture) you make at once, with blanks for what you were not told, and you ask nothing before it or under it.'
+    return 0
+  fi
   top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || top=''
   dir=${top:-$cwd}
   [ -d "$dir/aisle" ] || return 0

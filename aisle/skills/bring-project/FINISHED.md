@@ -4,8 +4,9 @@ Read this page twice: **when you write the plan** (each line that applies become
 "Done when"), and **before anybody says "done"**.
 
 A line holds when somebody did its try and saw it hold; what they saw is the job's evidence. "The file says so" is no
-proof. Not tried is missing: say so. If a line does not apply, say why. **Try on a copy with made-up people in it,**
-never on the one people use, and send nothing to anybody real.
+proof. Not tried is missing: say so. If a line does not apply, say why. If it fights a "never" in
+aisle/GOAL.md, plan it another way until both hold; if the law seems to demand it still, ask. **Try on a copy with
+made-up people in it,** never on the one people use, and send nothing to anybody real.
 
 ## Always
 
@@ -33,15 +34,16 @@ never on the one people use, and send nothing to anybody real.
 
 9. **A fault reaches a person, and the health check tells the truth.** Try: spoil the data while it runs. The check says
    no, and a message arrives. Stop the nightly job: somebody hears of it too.
-10. **Limits and time limits** on all a stranger can reach, and on every call out. Try: 300 requests at once, a file
-    of 50 MB, a service that never answers.
+10. **Limits and time limits** on all a stranger can reach, and on every call out or to another disk. Try: 300
+    requests at once, a file of 50 MB, a service or disk that never answers: the rest goes on.
 11. **An update has a way back:** tests before it, a health check after it, the old version again when that fails. Try:
     put in a broken version that has changed the data too, and go back.
 
 ## It keeps data
 
-12. **A backup that was put back.** Try: put the newest real one into an empty place that can send nothing out, open it
-    with the program, compare the counts, and empty the place.
+12. **A backup that was put back.** One lies off the computer it runs on, in a place its owner holds and has
+    named. Try: put the newest real one into an empty place that can send nothing out, open it with the program, compare
+    the counts, and empty the place.
 13. **Data is never lost in silence.** Try: stop the program in the middle of a sale, and count again. Start it with a
     spoiled data file, and with none: it says so, and does not open as new. Open the data of the version before.
 
@@ -70,8 +72,8 @@ never on the one people use, and send nothing to anybody real.
     the power gone half way. What it breaks becomes a test, then a repair.
 22. **Broken on purpose:** for each thing that must never happen, break the code once, see a test go red, put it back.
     The count goes into the job's evidence.
-23. **Your user's own words of the first day,** one by one: where is each of them in the running thing? Then ask: is this
-    what you wanted?
+23. **Your user's own words of the first day,** one by one: where is each of them in the running thing? Then leave them
+    ten minutes alone with the copy (say it is one), and ask: what is wrong with it?
 24. **The list of what was decided in their name:** what they were never asked, from the code too (who pays, how long,
     what is refused), in their words, with one question: "Is one of these wrong?"
 25. **One small thing added by the papers alone,** by a helper new to it. Mend the papers where it stumbled.

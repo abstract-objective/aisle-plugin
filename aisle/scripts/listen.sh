@@ -354,7 +354,7 @@ acts_asked_list() {
   local -a AL=()
   ACTS_ASKED='' ACTS_ASKED_IDS=()
   [ -f "$FOLDER/aisle-acts-asked" ] || return 0
-  # Read whole, as every note is (slurp), and SL put back: no line loop over a note (test/plugin.test.mjs).
+  # Read whole, as every note is (slurp), and SL put back: no line loop over a note (test/plugin-worker.test.mjs).
   slurp "$FOLDER/aisle-acts-asked"
   lines_of AL
   SL="$keep"
@@ -1162,17 +1162,45 @@ off_state() {
   [ "$t" -gt "$NOW" ] && [ $(( t - NOW )) -le 60 ] && OFF_STATE="$w"
   return 0
 }
+# Is there an off here that the server has not heard of, and that nobody is telling it or taking back?
+off_due() {
+  { [ -f "$FOLDER/stopped" ] && [ ! -f "$FOLDER/answered" ] && [ -s "$FOLDER/token" ]; } || return 1
+  off_state
+  [ -z "$OFF_STATE" ]
+}
+# The folder's turn, which one hook at a time holds while it tells the server of an off, or says "listen here" after one. The
+# note alone was not enough: from the look at it to the writing of it is up to a second on a busy computer, and a reply that
+# ended in that time found no note and told the server too. The turn is an empty file with the minute in its name: only one
+# hook can make it (set -C), and none while the minute before has one. It goes at the end (off_free), and where a hook was
+# killed with it, it counts for nothing two minutes later.
+off_turn() {
+  local m t
+  OFF_TURN=''
+  stamp
+  m=$(( NOW / 60 ))
+  t="$FOLDER/off-turn-$m"
+  ( set -C; : > "$t" ) 2>/dev/null || return 1
+  # Looked at only now: of two that come while one minute ends and the next begins at least one sees the other's file, and
+  # who sees it gives way.
+  if [ -e "$FOLDER/off-turn-$(( m - 1 ))" ] || [ -e "$FOLDER/off-turn-$(( m + 1 ))" ]; then rm -f "$t"; return 1; fi
+  OFF_TURN="$t"
+  for t in "$FOLDER"/off-turn-*; do [ "${t##*-}" -lt $(( m - 1 )) ] 2>/dev/null && rm -f "$t"; done
+  return 0
+}
+off_free() { [ -z "$OFF_TURN" ] || rm -f "$OFF_TURN"; OFF_TURN=''; }
 off_tell() {
   local u='' code
-  { [ -f "$FOLDER/stopped" ] && [ ! -f "$FOLDER/answered" ] && [ -s "$FOLDER/token" ]; } || return 0
-  off_state
-  [ -z "$OFF_STATE" ] || return 0
+  off_due || return 0
   # The folder's credential goes only to the address it listened on (#986).
   [ -f "$FOLDER/url" ] && { IFS= read -r u < "$FOLDER/url" || :; }
   [ "${u:-$UDEF}" = "$U" ] || return 0
+  off_turn || return 0
+  off_due || { off_free; return 0; }   # since the look above another hook told it, or "listen here" was said
   header_of "$FOLDER"
   stamp
-  put "$FOLDER/off-told" "asking $(( NOW + ${AISLE_OFF_SECONDS:-5} + 5 ))" || return 0
+  put "$FOLDER/off-told" "asking $(( NOW + ${AISLE_OFF_SECONDS:-5} + 5 ))" || { off_free; return 0; }
+  # The turn is gone: this hook stood still for so long that "listen here" waits no more (off_over). The off is over.
+  [ -e "$OFF_TURN" ] || { stamp; put "$FOLDER/off-told" "held $(( NOW + 60 ))"; return 0; }
   code=$(cd / && curl -sS -m "${AISLE_OFF_SECONDS:-5}" -A "aisle-plugin/${VER:-0.0.0}" -o /dev/null -w '%{http_code}' -X DELETE -H @- "$U" 2>/dev/null < "$FOLDER/header")
   case "$code" in
     200|401)
@@ -1180,8 +1208,9 @@ off_tell() {
       # An off said while the clock ran ahead stays newer than this note once the clock is right, and every reply until then
       # told the server again: the off takes the note's time. A later off is newer than both, and is told.
       [ "$FOLDER/stopped" -nt "$FOLDER/off-told" ] && touch -c -r "$FOLDER/off-told" "$FOLDER/stopped" 2>/dev/null
+      off_free
       log "off: the server has forgotten this folder ($dir)" ;;
-    *) rm -f "$FOLDER/off-told"; log "off: the server could not be told (HTTP ${code:-none}); it is told at the next chat start or reply in $dir" ;;
+    *) rm -f "$FOLDER/off-told"; off_free; log "off: the server could not be told (HTTP ${code:-none}); it is told at the next chat start or reply in $dir" ;;
   esac
 }
 # "listen here" again in a folder that is off: a try still on its way goes through first (its curl ends within 5 seconds), and
@@ -1189,9 +1218,12 @@ off_tell() {
 off_over() {
   local n=0
   [ -f "$FOLDER/stopped" ] || return 0
+  until off_turn || [ $n -ge 7 ]; do sleep 1; n=$((n + 1)); done
+  [ -n "$OFF_TURN" ] || rm -f "$FOLDER"/off-turn-*   # its hook stands still, or was killed: no off goes out after this
   off_state
-  while [ "$OFF_STATE" = asking ] && [ $n -lt 7 ]; do sleep 1; n=$((n + 1)); off_state; done
+  while [ "$OFF_STATE" = asking ] && [ $n -lt 7 ]; do sleep 1; n=$((n + 1)); off_state; done   # an older copy's, which knows no turn
   [ "$OFF_STATE" = told ] || { stamp; put "$FOLDER/off-told" "held $(( NOW + 60 ))"; }
+  off_free
 }
 # D187 (job f38): a chat's stop makes that chat quiet, and only it. Ofir, 2026-11-05 20:45Z: ""stop" should remove only
 # the calling chat, not deafen the folder. This mistake happened twice today": a side chat that had taken listening was
@@ -3326,8 +3358,53 @@ plan_check() {
 # user once to bring the project in, with the bring-project skill; the folder's bring-offered note keeps it to once,
 # ever, whatever the answer, and once a plan is posted whoami says no such line, so it is never asked after that. A
 # project that names its room (aisle/ROOM) is offered only for that room. Bash alone, but for the one date.
+# A folder with nothing in it but git's folder and papers is no project yet: goal.sh sends its chat to new-project at its
+# start, so the two ask the same: no_program is goal.sh's own, word for word (test/f19-no-map.test.mjs holds that). Nor is one
+# whose aisle/GOAL.md stands with no plan beside it: that plan is being written now. With its plan it is offered: whoever
+# began without a room may have made one since.
+PAPERS_MOST=60
+no_program() {
+  local f g n=0 up=$1 seen='' dots='' all
+  shopt -q globskipdots 2>/dev/null && dots=1 && shopt -u globskipdots
+  all=("$1"/.* "$1"/*)
+  [ -z "$dots" ] || shopt -s globskipdots
+  for f in "${all[@]}"; do
+    case ${f##*/} in .|..) seen=1; continue ;; esac
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    (( ++n <= PAPERS_MOST )) || return 1
+    case ${f##*/} in
+      .claude)
+        for g in CLAUDE.md rules skills agents commands; do [ ! -e "$f/$g" ] || return 1; done
+        continue ;;
+      .git|.gitignore|.gitattributes|LICENSE|.DS_Store|desktop.ini|Thumbs.db) continue ;;
+      [cC][lL][aA][uU][dD][eE].[mM][dD]|[cC][lL][aA][uU][dD][eE].[lL][oO][cC][aA][lL].[mM][dD]|[aA][gG][eE][nN][tT][sS].[mM][dD]|GEMINI.md|SKILL.md) return 1 ;;
+    esac
+    [ -f "$f" ] || return 1
+    case $f in
+      *.[mM][dD]) ;;
+      *.[tT][xX][tT]|*.[pP][dD][fF]|*.[rR][tT][fF]|*.[cC][sS][vV]|*.[dD][oO][cC]|*.[dD][oO][cC][xX]|*.[oO][dD][tTsS]) ;;
+      *.[xX][lL][sS]|*.[xX][lL][sS][xX]|*.[pP][pP][tT]|*.[pP][pP][tT][xX]|*.[mM][pP][34]|*.[mM]4[aA]|*.[mM][oO][vV]) ;;
+      *.[jJ][pP][gG]|*.[jJ][pP][eE][gG]|*.[pP][nN][gG]|*.[gG][iI][fF]|*.[wW][eE][bB][pP]|*.[hH][eE][iI][cC]) ;;
+      *) return 1 ;;
+    esac
+  done
+  [ -n "$seen" ] || return 1
+  # A network share ends at //server/share: asking the server for a share called ".git" takes two seconds.
+  while [[ $up == //*/*/* || ( $up == */* && $up != //* ) ]]; do
+    up=${up%/*}
+    for g in .git .hg .svn; do [ ! -e "$up/$g" ] || return 1; done
+  done
+  # With no repository it is the folder right above, but not the server of a share.
+  [[ $1 == //* && $1 != //*/*/* ]] && return 0
+  for g in index.html package.json pyproject.toml requirements.txt composer.json Cargo.toml go.mod pom.xml; do
+    [ ! -e "${1%/*}/$g" ] || return 1
+  done
+  return 0
+}
 holds_project() {
   local f
+  [ -e "$1/aisle/GOAL.md" ] && [ ! -e "$1/aisle/PLAN.md" ] && return 1
+  no_program "$1" && return 1
   [ -e "$1/.git" ] && return 0
   for f in "$1"/[Rr][Ee][Aa][Dd][Mm][Ee]* "$1"/package.json "$1"/pyproject.toml "$1"/go.mod "$1"/Cargo.toml "$1"/pom.xml "$1"/build.gradle* "$1"/*.csproj "$1"/*.sln; do
     [ -f "$f" ] && return 0

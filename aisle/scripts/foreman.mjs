@@ -100,11 +100,12 @@ import { PAY_BY_KEY, creditsIn, creditsNear, creditsPay, isClaude, paidInInit, p
 export function clearAway(at) {
   let is;
   try { is = lstatSync(at); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
-  if (!is.isDirectory()) { unlinkSync(at); return; }
+  // Another program may take the same thing away in this moment: gone is gone, whoever did it.
+  const gone = () => { try { return !lstatSync(at, { throwIfNoEntry: false }); } catch { return false; } };
+  if (!is.isDirectory()) { try { unlinkSync(at); } catch (e) { if (!gone()) throw e; } return; }
   // An empty folder goes at once, and so does a junction that names its disk by number: to Node that one is a folder like any other.
   try { rmdirSync(at); return; } catch { /* there is something in it */ }
-  for (const name of readdirSync(at)) clearAway(join(at, name));
-  rmdirSync(at);
+  try { for (const name of readdirSync(at)) clearAway(join(at, name)); rmdirSync(at); } catch (e) { if (!gone()) throw e; }
 }
 
 export const RUNNING_MINUTES = 10;

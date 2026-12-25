@@ -94,7 +94,7 @@ worker file's tools: run the five steps below instead.
 
 **A project with no worker file**, the five steps:
 
-1. **Pick.** `read_plan`'s "Can start now": take the first job whose owner is AI (each job line names its owner),
+1. **Pick.** `read_plan`'s "Can start now": take the first job whose owner is AI (its line says),
    whose line is in this folder's own plan at origin's default branch (`git show origin/HEAD:aisle/PLAN.md`,
    or `origin/main:` or `origin/master:` by name, after `git fetch`), and that no other computer's open `Claim:` of the last 2 hours holds (a `Claim:` with no
    `Done:` or `Stalled:` after it). `read_plan` also draws members' plan edits still on their way: a job that only
@@ -104,7 +104,7 @@ worker file's tools: run the five steps below instead.
    Yield: post nothing, and go back to step 1.
 4. **Work.** In a worktree on branch `<id>-work`, from origin's default branch, with its dependency step from the
    committed lockfile, until the project's own tests pass.
-5. **Say it.** Post `Done: <id> <machine> <id>-work <what proves it>`, or one wall line. Then step 1 again.
+5. **Say it.** Post `Done: <id> <machine> <id>-work <what proves it, with its number>`, or one wall line. Then step 1 again.
 
 A plan whose every open job a person owns: post one line, `Idle: <machine> every open job in <room>'s plan is a
 person's`, and take none. Nothing left that AI may start: `Idle: <machine> no AI job can start in <room>`.
