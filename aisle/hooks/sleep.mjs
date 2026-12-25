@@ -14,7 +14,7 @@
 // <task-notification>; a scheduled prompt (/loop, CronCreate, ScheduleWakeup) is told by the chat's own transcript: its
 // text is the prompt a CronCreate or ScheduleWakeup call in this chat set, or the text of an earlier turn the transcript
 // marks scheduled. Anything else is typed.
-import { openSync, fstatSync, readSync, closeSync, readFileSync } from 'node:fs';
+import { openSync, fstatSync, readSync, closeSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -183,7 +183,9 @@ export async function runHook({ input = process.stdin, output = process.stdout, 
   if (said) output.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: said } }));
 }
 
-const self = fileURLToPath(import.meta.url);
-const started = process.argv[1] ? resolve(process.argv[1]) : '';
-const isMain = process.platform === 'win32' ? started.toLowerCase() === self.toLowerCase() : started === self;
+// Run as the hook, not imported. Node gives a module its real path, and argv holds the path it was started by: with ~/.claude
+// behind a link, or a drive letter in another case on Windows (b17 review R2 finding 7), the two differ, and the hook ran nothing.
+// realpathSync, as node itself finds a module's path: its native twin spells a network path behind a link in another way.
+const realPath = (p) => { let r; try { r = realpathSync(p); } catch { r = resolve(p); } return process.platform === 'win32' ? r.toLowerCase() : r; };
+const isMain = Boolean(process.argv[1]) && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url));
 if (isMain) runHook().catch(() => {});

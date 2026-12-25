@@ -12,7 +12,7 @@
 // it, since the person's writing cannot replace a mark that cannot be written either (the second reader of a12). Once it
 // knows the chat was woken, a commit it cannot scan is refused, and so is a call it cannot judge.
 import { dataFolderFromRoot } from './reopen-rules.mjs';
-import { shellCommands, gitSub, progName, withCwd } from './acting-shell.mjs';
+import { shellCommands, gitSub, progName, withCwd, SCAN_DIFF } from './acting-shell.mjs';
 import { serversFileOf, parseServers } from './allow-rules.mjs';
 import {
   wokeFileOf, actYesFileOf, isWoken, typedMark, isTyped, actYesOf, armingWrite, wokenDecision, commitDecision, unreadableLift,
@@ -82,8 +82,8 @@ async function commitDiff($, tool, command) {
       if (r.exitCode !== 0) throw new Error('git diff failed');
       return String(r.stdout ?? '');
     };
-    out += await run(['diff', '--cached', '--no-color', '--no-ext-diff']);
-    if (args.some((a) => a === '-a' || a === '--all' || /^-[a-zA-Z]*a[a-zA-Z]*$/.test(a))) out += await run(['diff', '--no-color', '--no-ext-diff']);
+    out += await run([...SCAN_DIFF, '--cached']);
+    if (args.some((a) => a === '-a' || a === '--all' || /^-[a-zA-Z]*a[a-zA-Z]*$/.test(a))) out += await run([...SCAN_DIFF]);
   }
   return out;
 }

@@ -27,7 +27,7 @@
 // that hits one with StopFailure, which no keep hook runs on, and the reason a hold gives names the next check only.
 // Fail-open: anything it cannot read or do ends the hook with exit 0 and no answer, so a bug never traps a chat.
 
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, renameSync, readdirSync, unlinkSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, renameSync, readdirSync, realpathSync, unlinkSync, statSync } from 'node:fs';
 import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 import { homedir, hostname } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -367,11 +367,9 @@ export async function keepAnswer(event, { env = process.env, now = Date.now(), h
   }
 }
 
-// Run as the hook, not imported: compared as sleep.mjs compares, since on Windows the drive letter's (or a folder's) case
-// in argv may differ from import.meta.url's, and a case-sensitive compare then ran nothing (b17 review R2 finding 7).
-const selfPath = fileURLToPath(import.meta.url);
-const startedPath = process.argv[1] ? resolve(process.argv[1]) : '';
-const isMain = process.platform === 'win32' ? startedPath.toLowerCase() === selfPath.toLowerCase() : startedPath === selfPath;
+// Run as the hook, not imported: compared as sleep.mjs compares, by the real path, in any case.
+const realPath = (p) => { let r; try { r = realpathSync(p); } catch { r = resolve(p); } return process.platform === 'win32' ? r.toLowerCase() : r; };
+const isMain = Boolean(process.argv[1]) && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url));
 if (isMain) {
   let input = '';
   try { input = readFileSync(0, 'utf8'); } catch { /* no input */ }

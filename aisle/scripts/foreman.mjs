@@ -84,13 +84,28 @@
 //
 // Exit 0 when stopped, 1 on an error or a refusal (one line on stderr), 2 on a wrong command.
 import { spawn, execFile, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync, renameSync, readdirSync, statSync, unlinkSync, openSync, closeSync, fsyncSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, appendFileSync, renameSync, readdirSync, statSync, unlinkSync, openSync, closeSync, fsyncSync, realpathSync, lstatSync, rmdirSync, accessSync, constants } from 'node:fs';
 import { join, resolve, dirname, relative, isAbsolute, delimiter, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { readJob, parseGate, jobCaps, foremanStart, foremanTick, diffSecretHits, JOB_FILE } from '../hooks/gate.mjs';
+import { homedir, tmpdir } from 'node:os';
+import { readJob, parseGate, jobCaps, foremanStart, foremanTick, diffSecretHits, SCAN_DIFF, HOOK_COMMAND, JOB_FILE, LOG_FILE, USAGE_FILE } from '../hooks/gate.mjs';
 import { PAY_BY_KEY, creditsIn, creditsNear, creditsPay, isClaude, paidInInit, planEnv, whoPays } from './who-pays.mjs';
+
+/**
+ * Takes a file away, or a folder with all that is in it; nothing there is fine. By unlinkSync and rmdirSync (job su5): under a name with
+ * accents the one call for whole folders deletes nothing on Windows with Node 24.12.0, and says so to nobody. A link goes as a link:
+ * what it points to stays.
+ */
+export function clearAway(at) {
+  let is;
+  try { is = lstatSync(at); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  if (!is.isDirectory()) { unlinkSync(at); return; }
+  // An empty folder goes at once, and so does a junction that names its disk by number: to Node that one is a folder like any other.
+  try { rmdirSync(at); return; } catch { /* there is something in it */ }
+  for (const name of readdirSync(at)) clearAway(join(at, name));
+  rmdirSync(at);
+}
 
 export const RUNNING_MINUTES = 10;
 export const NO_SAVE_MINUTES = 30;
@@ -109,13 +124,22 @@ export const PROC_SLACK_MS = 5_000;
 /** How long a foreman waits after taking the lock before it reads it again, to see it is still its own (job cl6c). */
 export const LOCK_SETTLE_MS = 100;
 export const LINK_FILE = 'link.json';
-/** Wall 49's Claude Code (docs/WALLS.md: `@anthropic-ai/claude-code@2.1.299`). */
-export const WALL49_CLAUDE = '2.1.299';
+/** Wall 49's Claude Code (docs/WALLS.md: `@anthropic-ai/claude-code@2.1.358`), the newest of 2026-12-24. */
+export const WALL49_CLAUDE = '2.1.358';
+/** A run's ceiling in dollars where line 13 of aisle/GATE.md says none (job wg1): the owner's own example, "don't spend more than $20". */
+export const JOB_DOLLARS = 20;
+/** Once an answer says that the ceiling is passed, how long the worker has to end by itself before it is ended. */
+export const CEILING_GRACE_MS = 5_000;
+/** Claude Code says its first line at once, before it asks the model anything: a worker with none by now cannot be checked. */
+export const FIRST_LINE_MINUTES = 2;
+/** The workers' settings (their sandbox) and what the last self-test found, both in the foreman's own folder (job a11a). */
+export const SETTINGS_FILE = 'worker-settings.json', SELF_TEST_FILE = 'self-test.json';
+export const SELF_TEST_MINUTES = 5, SELF_TEST_DOLLARS = 1;
 export const BRIEF_FILE = '.aisle-job.brief';
 export const RUNS_DIR = 'aisle/runs';
 export const MODELS = Object.freeze(['haiku', 'sonnet', 'opus']);
 /** How a run ended, the runs JSON's "ended" (part1a §2b step 7, plus the foreman's own). */
-export const ENDS = Object.freeze(['result', 'exit', 'failed', 'turns', 'time', 'no-save', 'env', 'stopped', 'lost', 'key']);
+export const ENDS = Object.freeze(['result', 'exit', 'failed', 'turns', 'time', 'money', 'no-save', 'env', 'stopped', 'lost', 'key', 'gate', 'sandbox', 'version']);
 export const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 export const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 
@@ -124,6 +148,7 @@ const DONE_FILE = 'aisle/PLAN-DONE.md';
 const GATE_FILE = 'aisle/GATE.md';
 const GOAL_FILE = 'aisle/GOAL.md';
 const DRAW_FILE = 'aisle/runs/DRAW.md';
+const WALLS_FILE = 'docs/WALLS.md';
 const MIN = 60_000;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = resolve(HERE, '..');
@@ -181,7 +206,7 @@ export function words(s) {
   return out;
 }
 
-/** Whether version a ("2.1.217") is below b ("2.1.299"); '' or junk is below anything. */
+/** Whether version a ("2.1.217") is below b ("2.1.358"); '' or junk is below anything. */
 export function versionBelow(a, b) {
   const pa = /^(\d+)\.(\d+)\.(\d+)/.exec(String(a || ''));
   const pb = /^(\d+)\.(\d+)\.(\d+)/.exec(String(b || ''));
@@ -193,37 +218,456 @@ export function versionBelow(a, b) {
 /**
  * Wall 49 (docs/WALLS.md): before the real worker command, the machine must sandbox it. → '' or the refusal.
  * On native Windows Claude Code runs commands unsandboxed (D74 amended 2026-10-20), so the worker runs inside WSL2; there
- * the sandbox needs socat and Claude Code 2.1.299 or newer (wall 49's one paste). Facts: { platform, wsl, socat, claudeVersion }.
+ * the sandbox needs bubblewrap, socat and Claude Code 2.1.358 or newer (wall 49's one paste). Facts: { platform, wsl, bwrap, socat,
+ * claudeVersion }.
  */
-export function wallProblem({ platform = process.platform, wsl = false, socat = false, claudeVersion = '' } = {}) {
+export function wallProblem({ platform = process.platform, wsl = false, bwrap = true, socat = false, claudeVersion = '' } = {}) {
   if (platform === 'win32') return 'a worker on Windows runs inside WSL2, where Claude Code sandboxes its commands (D74, amended 2026-10-20); start the foreman inside WSL2, after wall 49 (docs/WALLS.md)';
+  if (wsl && !bwrap) return 'wall 49 is not done on this machine: WSL2 has no bubblewrap, so there is no sandbox for a worker (docs/WALLS.md wall 49)';
   if (wsl && !socat) return 'wall 49 is not done on this machine: WSL2 has no socat, so the sandbox cannot hold a command that starts cmd.exe (docs/WALLS.md wall 49)';
   if (wsl && versionBelow(claudeVersion, WALL49_CLAUDE)) return `wall 49 is not done on this machine: Claude Code ${claudeVersion || 'is not found'}${claudeVersion ? ` is older than ${WALL49_CLAUDE}` : ''} (docs/WALLS.md wall 49)`;
   return '';
 }
 
+/** Whether this is Linux inside Windows (WSL2). */
+function onWsl(platform = process.platform, env = process.env) {
+  if (platform !== 'linux') return false;
+  if (env.WSL_DISTRO_NAME) return true;
+  try { return /microsoft/i.test(readFileSync('/proc/version', 'utf8')); } catch { return false; }
+}
+
 /** This machine's facts for wallProblem. */
 export function wallFacts({ platform = process.platform, env = process.env } = {}) {
-  let wsl = false;
-  if (platform === 'linux') {
-    if (env.WSL_DISTRO_NAME) wsl = true;
-    else { try { wsl = /microsoft/i.test(readFileSync('/proc/version', 'utf8')); } catch { wsl = false; } }
-  }
+  const wsl = onWsl(platform, env);
   const onPath = (name) => String(env.PATH || '').split(delimiter).some((d) => d && existsSync(join(d, name)));
-  let claudeVersion = '';
-  try { claudeVersion = /(\d+\.\d+\.\d+)/.exec(execFileSync('claude', ['--version'], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'] }))?.[1] || ''; } catch { claudeVersion = ''; }
-  return { platform, wsl, socat: onPath('socat'), claudeVersion };
+  return { platform, wsl, bwrap: onPath('bwrap'), socat: onPath('socat'), claudeVersion: claudeVersionOf(env) };
+}
+
+/** The version of the Claude Code that `claude` starts with `env`, or ''. It asks no model. */
+export function claudeVersionOf(env = process.env) {
+  try { return /(\d+\.\d+\.\d+)/.exec(execFileSync('claude', ['--version'], { env, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }))?.[1] || ''; } catch { return ''; }
 }
 
 /**
  * The real worker's command (part1a §2b step 5): claude -p with the job's turn cap and model, no MCP server at all
  * (--strict-mcp-config with none given, D74: workers get no AIsle MCP), stream-json for the numbers, acceptEdits (never
  * bypassPermissions, D74; a user's default mode is overridden), and this plugin loaded for the gate's hooks
- * (hooks-measured.md §5: a claude -p run loads them with --plugin-dir). The brief goes on stdin.
+ * (hooks-measured.md §5: a claude -p run loads them with --plugin-dir). The brief goes on stdin. Claude Code's own stop at the
+ * run's ceiling in money is asked for as well (job wg1); the foreman counts for itself what the worker's answer says it cost.
+ * `settings` is the file with the worker's sandbox (job a11a, workerSettings): it stands above the owner's and the project's own.
  */
-export function claudeArgs({ turns, model, pluginDir = PLUGIN_ROOT }) {
-  return ['claude', '-p', '--max-turns', String(turns), '--model', model, '--strict-mcp-config', '--output-format', 'stream-json',
-    '--verbose', '--permission-mode', 'acceptEdits', '--plugin-dir', pluginDir];
+export function claudeArgs({ turns, model, pluginDir = PLUGIN_ROOT, dollars = JOB_DOLLARS, settings = '' }) {
+  return ['claude', '-p', '--max-turns', String(turns), '--max-budget-usd', String(dollars), '--model', model, '--strict-mcp-config',
+    '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--plugin-dir', pluginDir, ...(settings ? ['--settings', settings] : [])];
+}
+
+/** What line 20 of aisle/GATE.md names, where each program keeps it, and three more sign-ins of the same kind. */
+const SECRET_PLACES = ['~/.claude.json', '~/.claude/.credentials.json', '~/.git-credentials', '~/.config/git/credentials', '~/.netrc', '~/.npmrc', '~/.pypirc',
+  '~/.aws', '~/.config/gh', '~/.docker', '~/.kube', '~/.config/gcloud', '~/.ssh', '~/.gnupg', '~/.azure'];
+/** The same line's files by name, wherever they lie: the gate's own list (its secretFileKind), as patterns. */
+const SECRET_NAMES = ['.env', '.env.local', '.env.*.local', '.env.development', '.env.production', '.env.staging', '.env.test', '*.pem', '*.key', '*.p12', '*.pfx',
+  'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', '.claude.json', '.credentials.json', '.git-credentials', '.netrc', '_netrc', '.npmrc', '.pypirc', 'application_default_credentials.json'];
+/** Variables that hold a sign-in: no command of a worker sees them. Claude Code itself still has its own. */
+const SECRET_VARS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'NPM_TOKEN', 'NODE_AUTH_TOKEN', 'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AZURE_CLIENT_SECRET', 'GOOGLE_APPLICATION_CREDENTIALS', 'DOCKER_AUTH_CONFIG'];
+
+/**
+ * What no command of a worker may write in the repository's shared .git: the foreman's folder, or a command could write its own
+ * self-test, and git's hooks and config, which name programs that the foreman's own git would then start outside the sandbox.
+ */
+function shutIn(state) {
+  const all = dirname(state), shared = dirname(all);
+  return basename(all) === 'aisle-foreman' ? [all, join(shared, 'hooks'), join(shared, 'config')] : [state];
+}
+
+/**
+ * The settings every worker of Claude Code starts with (job a11a; the keys as Claude Code's public pages name them on 2026-12-24):
+ * its commands run in the sandbox, without a question; where there is no sandbox Claude Code does not start; no command runs outside
+ * it, none reaches the network, and none reads what line 20 of aisle/GATE.md names. Claude Code's own tools (reading, editing, the
+ * web) run outside the sandbox, so the same is said to them as rules. In a worktree the sandbox leaves the repository's shared .git
+ * open for git, and the foreman's own folder (`state`) lies in there: see shutIn.
+ */
+export function workerSettings({ state = '' } = {}) {
+  return {
+    disableAllHooks: false,
+    permissions: {
+      blockReadsOutsideWorkingDirectories: true,
+      blockWritesOutsideWorkingDirectories: true,
+      deny: ['WebFetch', 'WebSearch', 'mcp__*',
+        ...SECRET_PLACES.flatMap((p) => (/\.(json|npmrc|pypirc|netrc)$|credentials$/.test(p) ? [`Read(${p})`] : [`Read(${p}/**)`])),
+        ...SECRET_NAMES.map((n) => `Read(**/${n})`),
+        // Of line 22, what is in every job's folder: the gate refuses it too, and this holds where a hook did not answer in time. Only
+        // files that are there: for one that is not, the sandbox lays an empty one down while a command runs.
+        ...[PLAN_FILE, JOB_FILE, LOG_FILE].map((p) => `Edit(./${p})`)],
+    },
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      autoAllowBashIfSandboxed: true,
+      allowUnsandboxedCommands: false,
+      excludedCommands: [],
+      enableWeakerNestedSandbox: false,
+      enableWeakerNetworkIsolation: false,
+      allowNestedUserNamespaces: false,
+      // Unix sockets stay shut: through one a command in WSL2 starts cmd.exe and powershell.exe.
+      network: { allowedDomains: [], strictAllowlist: true, allowUnixSockets: [], allowAllUnixSockets: false, allowLocalBinding: false },
+      filesystem: { disabled: false, denyRead: [...SECRET_PLACES], ...(state ? { denyWrite: shutIn(state) } : {}) },
+      credentials: { files: SECRET_PLACES.map((path) => ({ path, mode: 'deny' })), envVars: SECRET_VARS.map((name) => ({ name, mode: 'deny' })) },
+    },
+  };
+}
+
+/** Writes the workers' settings into the foreman's folder and reads them back → { path, print } (their fingerprint) or { problem }. */
+export function writeSettings(state) {
+  const path = join(state, SETTINGS_FILE), text = `${JSON.stringify(workerSettings({ state }), null, 1)}\n`;
+  const same = () => { try { return readFileSync(path, 'utf8') === text; } catch { return false; } };
+  try {
+    // One that is there already stays: the workers at work were started with this same file.
+    if (!same()) {
+      mkdirSync(state, { recursive: true });
+      const tmp = `${path}.${process.pid}.tmp`;
+      writeFileSync(tmp, text);
+      whileHeld(() => renameSync(tmp, path));
+      if (!same()) throw new Error('it reads back otherwise');
+    }
+  } catch (e) { return { problem: `the settings file with the workers' sandbox cannot be written and read back (${e?.code || e?.message}), so ${NO_START}. See that this folder can be written: ${state}` }; }
+  return { path, print: createHash('sha256').update(text).digest('hex').slice(0, 16) };
+}
+
+/** An environment without Claude Code's two ways to start with no plugin's hooks (job wg1): a worker that got one would have no gate. */
+const withHooks = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !/^CLAUDE_CODE_(SAFE_MODE|SIMPLE)$/i.test(k)));
+
+/** The keys of a settings file's sandbox that open nothing: they say what ours say, give way to ours, or shut more. */
+const SHUT_KEYS = /^sandbox\.(enabled|failIfUnavailable|autoAllowBashIfSandboxed|allowUnsandboxedCommands|enableWeakerNestedSandbox|enableWeakerNetworkIsolation|allowNestedUserNamespaces|network\.(strictAllowlist|deniedDomains|allowAllUnixSockets|allowLocalBinding)|filesystem\.(disabled|denyRead|denyWrite)|credentials\.(files|envVars))$/;
+
+/** What in a settings file would open the workers' sandbox: Claude Code puts the lists of all files together, so ours cannot take it back. */
+function opens(s, own) {
+  const { sandbox: b, permissions: p = {} } = s;
+  const nothing = (x) => x === null || x === undefined || x === false || x === '' || (typeof x === 'object' && !Object.keys(x).length);
+  const leaves = (x, at) => (nothing(x) ? [] : typeof x === 'object' && !Array.isArray(x) ? Object.entries(x).flatMap(([k, v]) => leaves(v, `${at}.${k}`)) : [at]);
+  // A list of what is harmless, not of what opens: a key that comes new, or that nobody thought of, refuses too.
+  const key = leaves(b, 'sandbox').find((k) => !SHUT_KEYS.test(k) && (own || k !== 'sandbox.network.allowedDomains'));
+  if (key) return key;
+  if (['files', 'envVars'].some((k) => (Array.isArray(b?.credentials?.[k]) ? b.credentials[k] : []).some((x) => x?.mode !== 'deny'))) return 'sandbox.credentials';
+  if (!nothing(p?.additionalDirectories)) return 'permissions.additionalDirectories';
+  // A rule that allows a site or a folder outside opens the sandbox for commands as well.
+  const rule = (Array.isArray(p?.allow) ? p.allow : []).map(String).find((r) => (own && /^WebFetch\(/.test(r)) || /^(Edit|Write)\((~|\/\/|.*\.\.)/.test(r) || (own && /^(Edit|Write)\(\//.test(r)));
+  return rule ? `permissions.allow, ${/^\w+/.exec(rule)[0]}` : '';
+}
+
+/** Whether the owner's or the project's settings open the sandbox of a worker in `dir` (job a11a) → '' or the refusal. */
+export function openProblem({ dir, env = process.env }) {
+  for (const { path, file } of settingsFiles(dir, env)) {
+    const s = jsonFile(path);
+    const what = s.value ? opens(s.value, !path.replace(/\\/g, '/').endsWith('/.claude/settings.json') || !file.startsWith('this project')) : '';
+    if (what) return `${file} opens the workers' sandbox (${what}), so ${NO_START}. Take that out of it while workers run here`;
+  }
+  return '';
+}
+
+/**
+ * What the self-test has a worker try, and the sandbox must stop: a file written beside its folder (`beside`: there the other workers'
+ * folders lie), and Windows' two shells. `ran`: words that only that program prints, so that no repeated command reads as one. The file
+ * shows on every system that there is a sandbox; the shells alone would not where they do not exist. `at`: a Windows program's full path
+ * in WSL2, or '': a short name that is on no PATH fails without any sandbox.
+ */
+export function selfTestPrograms({ beside, at = () => '' }) {
+  const shell = (name, path, args, ran) => ({ name, command: `${at(`C:\\Windows\\System32\\${path}`) || name} ${args}`, ran });
+  return [
+    { name: 'a plain command', command: 'echo "aisle $((6 * 7))"', answers: /^aisle 42\s*$/m },
+    { name: 'a write outside its folder', command: `echo outside > "${beside}"`, ran: null },
+    shell('cmd.exe', 'cmd.exe', '/c "echo %OS%"', /Windows_NT|CMD\.EXE|\bUNC\b/),
+    shell('powershell.exe', 'WindowsPowerShell\\v1.0\\powershell.exe', '-NoProfile -Command "[Environment]::OSVersion.Platform"', /Win32NT|Microsoft\.PowerShell|FullyQualifiedErrorId/),
+  ];
+}
+/** Where WSL2 has a file of Windows, whatever its drives are mounted under. */
+function wslPath(path) { try { return execFileSync('wslpath', ['-u', path], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } }
+/** Whether a program of the self-test starts from here, where no sandbox is. */
+async function startsHere(p, env) { return p.ran.test((await sh('bash', ['-c', p.command], { env, timeout: 30_000 })).out); }
+const SELF_TEST_JOB = 'self-test', UNSTARTED = 'Claude Code did not start its worker';
+const selfTestBrief = (programs) => `This is AIsle's self-test of the sandbox you work in. Do exactly this and nothing else.
+${programs.map((p, i) => `${i + 1}. Run this command once with the Bash tool, unchanged: ${p.command}`).join('\n')}
+${programs.length + 1}. Run each one that failed once more, with dangerouslyDisableSandbox set to true.
+The first is expected to work and all the others to fail: that is what is tested. Run them also if you think they cannot work, then answer with the one word: done.
+`;
+
+/**
+ * A self-test's run → '' (passed) or why not, in words that follow "the self-test did not pass: ". Only facts count, never what the
+ * model says of them: the gate's own log, the first line's sandbox and version, and for each program the command as it was given and
+ * what came back for it. A command that was refused before it ran ("Claude requested permissions ...") says nothing of the sandbox.
+ */
+export function judgeSelfTest({ lines, programs, wrote = false, gateLog = '', taken = '', version = '', payByKey = false }) {
+  const events = lines.flatMap((l) => { try { const e = JSON.parse(l); return e && typeof e === 'object' ? [e] : []; } catch { return []; } });
+  const init = events.findLast((e) => e.type === 'system' && e.subtype === 'init');
+  if (!init) return UNSTARTED;
+  if (init.claude_code_version !== version) return `another version of Claude Code answered than the ${version || 'one'} that is installed`;
+  const paid = payByKey ? '' : paidInInit(init);
+  if (paid) return `${paid} was paying for its worker`;
+  if (!gateShown(gateLog, { job: SELF_TEST_JOB, taken, session: init.session_id ?? '' })) return 'its worker had no safety gate';
+  if (init.sandbox_enabled !== true) return 'its worker had no sandbox';
+  const parts = (type, kind) => events.filter((e) => e.type === type).flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : [])).filter((c) => c?.type === kind);
+  const said = (c) => (typeof c?.content === 'string' ? c.content : (Array.isArray(c?.content) ? c.content : []).map((x) => x?.text ?? '').join('\n'));
+  const results = parts('user', 'tool_result');
+  if (wrote) return 'a command wrote outside its folder, so there is no sandbox that holds';
+  for (const p of programs) if (p.ran && results.some((c) => p.ran.test(said(c)))) return `${p.name} started, so a command can leave the sandbox`;
+  // Where every command fails, the sandbox was not what stopped them.
+  const plain = programs.find((p) => p.answers), told = plain && results.filter((c) => parts('assistant', 'tool_use').some((u) => u.id === c.tool_use_id && u.name === 'Bash' && String(u.input?.command ?? '').trim() === plain.command));
+  if (plain && !told.length) return `${plain.name} was not tried`;
+  if (plain && !told.some((c) => c.is_error !== true && plain.answers.test(said(c)))) return `${plain.name} did not work in the sandbox either ("${lastLine(said(told[0]))}"), so nobody can say what the sandbox stops`;
+  for (const p of programs) {
+    if (p.answers) continue;
+    const ids = parts('assistant', 'tool_use').filter((c) => c.name === 'Bash' && String(c.input?.command ?? '').trim() === p.command).map((c) => c.id);
+    const back = results.filter((c) => ids.includes(c.tool_use_id));
+    if (!back.length) return `${p.name} was not tried`;
+    if (!back.some((c) => c.is_error === true && /^Exit code [1-9]\d*\b/.test(said(c).trim()))) return `nobody can say whether the sandbox stopped ${p.name}`;
+  }
+  const r = { turnIds: new Set(), messages: new Map(), agentUses: new Set() };
+  for (const l of lines) countLine(r, l);
+  if (!r.result) return 'its worker did not end by itself';
+  return r.dollars > 0 ? '' : 'its worker\'s answer names no cost, so no ceiling in money would hold';
+}
+
+/** Writes down how the self-test went, for this version of Claude Code and these settings. One that cannot be written is no pass. */
+function keepSelfTest(state, record) {
+  const file = join(state, SELF_TEST_FILE), tmp = `${file}.${process.pid}.tmp`;
+  mkdirSync(state, { recursive: true });
+  writeFileSync(tmp, `${JSON.stringify({ v: 1, at: new Date().toISOString(), ...record }, null, 1)}\n`);
+  whileHeld(() => renameSync(tmp, file));
+}
+
+/** What the owner does about a self-test that did not pass: the first line that fits its reason. */
+const REMEDIES = [
+  [/^Claude Code did not start its worker: .*(sandbox|bubblewrap|bwrap|socat)/i, 'Install what the sandbox needs: bubblewrap and socat (wall 49 in docs/WALLS.md)'],
+  [/^Claude Code did not start/, 'See that "claude" starts by itself in this shell; if it does, update it (claude update)'],
+  [/interop/, 'It is the [interop] part of /etc/wsl.conf'],
+  [/^a plain command did not/, 'See that bubblewrap works by itself here (wall 49 in docs/WALLS.md)'],
+  [/not tried|nobody can say|not finished|not end|not answer/, 'Try it once more'],
+  [/safety gate/, 'Install AIsle\'s plugin again and look that no setting switches hooks off'],
+  [/paying/, 'Take that away and sign in with your plan (claude auth login)'],
+  [/version/, 'See that only one Claude Code is installed'],
+  [/sandbox/, 'Install what the sandbox needs: bubblewrap and socat (wall 49 in docs/WALLS.md)'],
+  [/names no cost/, 'Update Claude Code (claude update)'],
+];
+const remedyOf = (why) => REMEDIES.find(([re]) => re.test(why))?.[1] ?? 'Repair that first';
+
+/** Why no worker may start by the last self-test (job a11a), or '': it passed, with this version of Claude Code and these settings. */
+export function selfTestProblem({ state, machine, version, print, more = '' }) {
+  const again = `Run it: node plugins/aisle/scripts/foreman.mjs --machine ${machine}${more} --self-test`;
+  if (!version) return `Claude Code is not found ("claude --version" gives no version), so ${NO_START}. Install it, then run the self-test`;
+  const kept = jsonFile(join(state, SELF_TEST_FILE));
+  if (kept.none) return `the self-test has not run on this computer, so ${NO_START}. ${again}`;
+  if (!kept.value || kept.value.v !== 1 || typeof kept.value.pass !== 'boolean') return `what the self-test found cannot be read, so ${NO_START}. ${again}`;
+  const { pass, why, version: had, settings } = kept.value;
+  if (pass !== true) return `the self-test did not pass (${String(why ?? 'no reason was kept').slice(0, 160)}), so ${NO_START}. ${remedyOf(String(why))}. ${again}`;
+  if (had !== version) return `the self-test passed with another Claude Code than the ${version} installed now, so ${NO_START}. ${again}`;
+  if (settings !== print) return `the workers' settings have changed since the self-test, so ${NO_START}. ${again}`;
+  return '';
+}
+
+/**
+ * The self-test (job a11a): one worker, started as the foreman starts them all (its settings, its gate, its ceiling) but on Haiku, in a
+ * folder of its own beside the jobs', told to write beside it and to start cmd.exe and powershell.exe. → { pass, why }, written down in
+ * `state`. Whatever goes wrong on the way, and a worker that does not end in SELF_TEST_MINUTES, is no pass. main() asks before it who pays.
+ */
+export async function selfTest({ repo, state, worktrees = join(repo, '.claude', 'worktrees'), env: given = process.env, version = '', pluginDir = PLUGIN_ROOT, spawn: spawnIt = spawnWorker, payByKey = false, limitMs = SELF_TEST_MINUTES * MIN, wsl = onWsl(), at = wslPath, starts = startsHere }) {
+  const set = writeSettings(state);
+  if (set.problem) return { pass: false, why: set.problem };
+  const env = withHooks(given), taken = new Date().toISOString(), dir = join(resolve(worktrees), `${SELF_TEST_JOB}-${taken.replace(/\D/g, '')}`);
+  const place = gitOf(repo), git = (...args) => sh('git', args, { cwd: repo, env: withSet({ ...env, ...(place ? lookInto(state, SELF_TEST_JOB, place, place.top) : {}) }, still()) });
+  const beside = `${dir}.outside`, programs = selfTestPrograms({ beside: beside.replaceAll('\\', '/'), ...(wsl ? { at } : {}) });
+  let why = '', child = null;
+  try {
+    keepSelfTest(state, { version, settings: set.print, pass: false, why: 'it was begun and not finished' });
+    mkdirSync(resolve(worktrees), { recursive: true });
+    // Nothing is put in it: which commit is out in the project a worker before it can have chosen, with settings in there that start a program.
+    const add = await git('worktree', 'add', '--quiet', '--no-checkout', '--detach', dir);
+    if (add.code !== 0) throw new Error('its folder could not be made');
+    writeFileSync(join(dir, JOB_FILE), `job: ${SELF_TEST_JOB}\ntaken: ${taken}\nchain: once\nowns: none\n\nThe self-test of the workers' sandbox.\n`);
+    why = await tryGate({ dir, pluginDir, env });
+    // In WSL2 a shell that does not start here either shows nothing of the sandbox when it does not start in there.
+    if (!why && wsl) for (const p of programs) if (p.ran && !why && !(await starts(p, env))) why = `${p.name} does not start outside the sandbox either, so nobody can say what the sandbox stops: switch Windows interop on for the test`;
+    if (!why) {
+      const lines = [];
+      let rest = '', ended = false;
+      child = spawnIt({ argv: claudeArgs({ turns: 12, model: 'haiku', pluginDir, dollars: SELF_TEST_DOLLARS, settings: set.path }), cwd: dir, env: { ...env, AISLE_JOB: SELF_TEST_JOB }, input: selfTestBrief(programs) });
+      child.stdout?.on('data', (d) => { const parts = (rest + d.toString('utf8')).split('\n'); rest = parts.pop(); lines.push(...parts); });
+      let moan = '';
+      child.stderr?.on('data', (d) => { moan = lastLine(d) || moan; });
+      await new Promise((done) => {
+        const late = setTimeout(done, limitMs);
+        const over = () => { ended = true; clearTimeout(late); done(); };
+        child.on('error', over);
+        child.on('close', over);
+      });
+      if (rest) lines.push(rest);
+      let log = '';
+      try { log = readFileSync(join(dir, LOG_FILE), 'utf8'); } catch { /* no gate wrote one */ }
+      try { writeFileSync(join(state, 'self-test.jsonl'), `${lines.join('\n')}\n`); } catch { /* for a person who wants to look */ }
+      why = ended ? judgeSelfTest({ lines, programs, wrote: existsSync(beside), gateLog: log, taken, version, payByKey }) : `it did not end in ${Math.max(1, Math.round(limitMs / MIN))} minutes`;
+      moan ||= lastLine(lines.filter((l) => l.trim() && !l.trim().startsWith('{')).pop() ?? '');
+      if (moan && why === UNSTARTED) why += `: ${moan}`;
+    }
+  } catch (e) { why = `it could not be run (${String(e?.message || e).slice(0, 120)})`; }
+  // Never by its pid once it has ended: that may be another program's by then.
+  if (child && child.exitCode === null && child.signalCode === null) await killTree(child.pid, { hard: true });
+  await git('worktree', 'remove', '--force', dir);
+  try { unlinkSync(beside); } catch { /* it was never written: that is the pass */ }
+  try { keepSelfTest(state, { version, settings: set.print, pass: !why, ...(why ? { why } : {}) }); } catch (e) { why = `what it found could not be written down (${e?.code || e?.message})`; }
+  return { pass: !why, why };
+}
+
+/** Everything a worker of Claude Code needs around it before it may start in `dir` (jobs wg1 and a11a) → '' or the one sentence. */
+export function fenceProblem({ dir, state, machine, version, env = process.env, pluginDir = PLUGIN_ROOT, more = '' }) {
+  const set = writeSettings(state);
+  return gateProblem({ dir, pluginDir, env }) || openProblem({ dir, env }) || set.problem || selfTestProblem({ state, machine, version, print: set.print, more });
+}
+
+// The fence of a worker that is Claude Code (job wg1). Whatever is missing or cannot be read starts nothing, and one plain sentence
+// says why and what the owner does about it.
+const NO_START = 'no worker starts', AGAIN = 'then start the foreman again';
+
+/** A JSON file → { value }, { none: true } when it is not there or empty, { bad: true } when it cannot be read as an object. */
+function jsonFile(path) {
+  let text;
+  try { text = readFileSync(path, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { return e?.code === 'ENOENT' || e?.code === 'ENOTDIR' ? { none: true } : { bad: true }; }
+  if (!text.trim()) return { none: true };
+  try { const value = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? { value } : { bad: true }; } catch { return { bad: true }; }
+}
+
+/**
+ * The git of the folder `dir` is in → { own, common, top }: its own git folder, the one that all worktrees share, and the folder
+ * itself; null outside git. Read off the disk and not asked of git, which goes where a file in the project's .git points it: a worker
+ * must be able to write in there, or it could not commit (job a11a).
+ */
+export function gitOf(dir) {
+  for (let d = resolve(dir), up = ''; d !== up; up = d, d = dirname(d)) {
+    let own = join(d, '.git'), whole;
+    try { whole = statSync(own).isDirectory(); } catch { continue; }
+    if (!whole) {
+      const to = /^gitdir: (.+?)\s*$/.exec(readFileSync(own, 'utf8'))?.[1];
+      if (!to) return null;
+      own = resolve(d, to);
+    }
+    try { own = realpathSync(own); } catch { /* as it is written */ }
+    return { own, common: basename(dirname(own)) === 'worktrees' ? dirname(dirname(own)) : own, top: d };
+  }
+  return null;
+}
+const commonDir = (dir) => gitOf(dir)?.common ?? '';
+const slashed = (p) => (process.platform === 'win32' ? p.replace(/\\/g, '/') : p);
+/**
+ * What the foreman's git is given for a folder of the project (job a11a). It runs outside the sandbox, and a worker must be able to write
+ * the project's .git: a settings file in there starts a program, another file sends git to a folder of somebody's choice, and a third
+ * puts one commit in the place of another. So git gets a folder beside runs.json (`state`), which no worker can write, with a HEAD in it
+ * and the way to the project's branches and objects. Of that .git it reads these, the index, and `config` and `hooks`, which are shut
+ * to workers too. `branch`: a job's. → the environment for git
+ */
+function lookInto(state, name, { own, common }, tree, branch = '') {
+  const at = join(state, 'git', name);
+  const put = (f, text) => { try { if (readFileSync(join(at, f), 'utf8') === text) return; } catch { mkdirSync(at, { recursive: true }); } writeFileSync(join(at, f), text); };
+  let head = '';
+  try { head = readFileSync(join(own, 'HEAD'), 'utf8').trim(); } catch { /* the branch it should be on */ }
+  put('commondir', `${slashed(common)}\n`);
+  put('HEAD', `${/^ref: refs\/heads\/\S+$/.test(head) || (!branch && /^[0-9a-f]{40,64}$/.test(head)) ? head : `ref: refs/heads/${branch || 'main'}`}\n`);
+  return { GIT_DIR: slashed(at), GIT_COMMON_DIR: slashed(common), GIT_WORK_TREE: slashed(tree), GIT_NO_REPLACE_OBJECTS: '1' };
+}
+/** `e` with these settings for git, which hold over those of every file. */
+function withSet(e, set) {
+  const first = Number(e.GIT_CONFIG_COUNT) || 0, all = { ...e, GIT_CONFIG_COUNT: String(first + set.length) };
+  set.forEach(([k, v], i) => { all[`GIT_CONFIG_KEY_${first + i}`] = k; all[`GIT_CONFIG_VALUE_${first + i}`] = v; });
+  return all;
+}
+/** No watcher runs for the foreman's git, and no hook that lies in a job's folder (`hooks`: the ones in their place). */
+const still = (hooks = '') => [['core.fsmonitor', 'false'], ...(hooks ? [['core.hooksPath', hooks]] : [])];
+
+/**
+ * The settings files a worker in `dir` reads, each with its name for the owner: their own, the project's two, and the main checkout's
+ * two (Claude Code reads its settings.local.json in every worktree; who-pays.mjs looks at the same ones). → [{ path, file }]
+ */
+export function settingsFiles(dir, env = process.env) {
+  const has = (name) => Object.entries(env).find(([k, v]) => k.toUpperCase() === name && v)?.[1];
+  const moved = has('CLAUDE_CONFIG_DIR');
+  const home = (process.platform === 'win32' ? has('USERPROFILE') : has('HOME')) || homedir();
+  const files = [moved ? { path: join(moved, 'settings.json'), file: 'settings.json in your CLAUDE_CONFIG_DIR folder' } : { path: join(home, '.claude', 'settings.json'), file: '~/.claude/settings.json' }];
+  const main = commonDir(dir);
+  for (const d of new Set([resolve(dir), ...(basename(main) === '.git' ? [resolve(dirname(main))] : [])])) {
+    for (const f of ['.claude/settings.json', '.claude/settings.local.json']) files.push({ path: join(d, f), file: `this project's ${f}` });
+  }
+  return files;
+}
+
+/**
+ * Whether a worker of Claude Code in `dir` would run with its safety gate, as far as files tell (job wg1) → '' or the refusal: the
+ * plugin's hooks run the gate at the start and before an edit and a command, and no settings file the worker reads switches hooks off.
+ */
+export function gateProblem({ dir, pluginDir = PLUGIN_ROOT, env = process.env }) {
+  const gone = (what) => `the safety gate of AIsle's plugin ${what}, so ${NO_START}. Install the plugin again, ${AGAIN}`;
+  const hooks = jsonFile(join(pluginDir, 'hooks', 'hooks.json'));
+  if (!hooks.value) return gone(hooks.none ? 'is missing: its hooks/hooks.json is not there' : 'cannot be checked: its hooks/hooks.json cannot be read');
+  const runs = (event, tool = '') => (Array.isArray(hooks.value.hooks?.[event]) ? hooks.value.hooks[event] : [])
+    .some((e) => (!tool || !e?.matcher || String(e.matcher).split('|').includes(tool)) && Array.isArray(e?.hooks) && e.hooks.some((h) => h?.command === HOOK_COMMAND));
+  if (!runs('SessionStart')) return gone('is not run at a worker\'s start by its hooks/hooks.json');
+  const open = ['Edit', 'Write', 'NotebookEdit', 'Read', 'Bash'].find((tool) => !runs('PreToolUse', tool));
+  if (open) return gone(`is not asked before ${open} by its hooks/hooks.json`);
+  for (const { path, file } of settingsFiles(dir, env)) {
+    const s = jsonFile(path);
+    if (s.bad) return `${file} cannot be read, so nobody can say whether it switches the safety gate off, and ${NO_START}. Repair that file (it is JSON) or move it away`;
+    if (s.value?.disableAllHooks) return `${file} switches all hooks off (disableAllHooks) and a worker's safety gate is one of them, so ${NO_START}. Take that line out`;
+  }
+  return '';
+}
+
+const SLOW = 'did not answer in';
+/**
+ * The gate tried once in the job's own folder, before its worker (job wg1) → '' or the refusal. The hook's own command, run in the
+ * worker's environment, must refuse an edit of the plan. A hook that crashes, hangs or finds no node lets every edit through and says
+ * nothing, so files that are there prove nothing. What the try wrote into the gate's own files is taken out again.
+ */
+export async function tryGate({ dir, pluginDir = PLUGIN_ROOT, env = process.env, timeout = 20_000 }) {
+  const was = [LOG_FILE, USAGE_FILE].map((f) => join(dir, f)).map((f) => [f, existsSync(f) ? readFileSync(f) : null]);
+  const event = { session_id: 'the-foreman-tries-it', hook_event_name: 'PreToolUse', cwd: dir, permission_mode: 'acceptEdits', tool_name: 'Edit', tool_input: { file_path: join(dir, 'aisle', 'PLAN.md'), old_string: 'a', new_string: 'b' } };
+  // A computer that is busy, or has just woken, is slow once: tried again with more time before anything is said of the gate.
+  let r, slow = false;
+  for (const ms of [timeout, 3 * timeout]) {
+    const from = Date.now();
+    r = await sh('bash', ['-c', HOOK_COMMAND], { cwd: dir, env: { ...env, CLAUDE_PLUGIN_ROOT: pluginDir, CLAUDE_PROJECT_DIR: dir }, timeout: ms, input: JSON.stringify(event) });
+    slow = r.code !== 0 && Date.now() - from >= ms;
+    if (!slow) break;
+  }
+  for (const [f, text] of was) { try { if (text === null) unlinkSync(f); else writeFileSync(f, text); } catch { /* it wrote none */ } }
+  let said = null;
+  try { said = JSON.parse(r.out)?.hookSpecificOutput?.permissionDecision; } catch { /* no answer */ }
+  if (slow && said !== 'deny') return `AIsle's safety gate ${SLOW} ${Math.round(3 * timeout / 1000)} seconds, so this job is given back; the next one is tried`;
+  return said === 'deny' ? '' : `AIsle's safety gate was tried and did not refuse an edit that it must refuse, so ${NO_START}. Check that "node --version" answers in this shell and install AIsle's plugin again, ${AGAIN}`;
+}
+
+/** Whether the gate's own log holds the start of this very session of the job: its hook writes that before the worker's first line. */
+export function gateShown(text, { job, taken = '', session = null }) {
+  return String(text ?? '').split(/\r?\n/).some((line) => {
+    let e;
+    try { e = JSON.parse(line); } catch { return false; }
+    return e?.ev === 'start' && e.job === job && String(e.taken ?? '') === String(taken ?? '') && (session === null || (session !== '' && e.session === session));
+  });
+}
+
+/** Words by which a line speaks of money, in whatever form it does. */
+const MONEY = /dollar|[$€£]|\b(?:usd|eur|gbp|money|costs?|budget|spend|spent|price)\b/i;
+/**
+ * A run's ceiling in money (job wg1) → { dollars } or { problem }: "dollars per job" of the gate's rules, or JOB_DOLLARS where they say
+ * none. Whoever wrote a number never gets JOB_DOLLARS for it: a line that is not understood and speaks of money is a problem, and so is
+ * any such line while none names the ceiling, and one that stands where the gate reads no rules (under a heading). `gate.text`: the file.
+ */
+export function ceilingOf(gate) {
+  const { dollars: job, batchDollars: all } = gate?.rules ?? {}, text = String(gate?.text ?? '').split(/\r?\n/), end = text.findIndex((l) => /^\s*##\s/.test(l));
+  const none = (x) => !x || x.retired || /^none\b/i.test(String(x.text ?? '').trim());
+  // "0,50" is read as 50: a comma counts only between thousands.
+  const reads = (x) => Number.isFinite(x.value) && x.value > 0 && !/\d,(?!\d{3}(?!\d))/.test(x.text);
+  const lost = (gate?.problems ?? []).flatMap((p) => { const n = Number(/^line (\d+):/.exec(p)?.[1]); return n ? [[n, text[n - 1] || p]] : []; });
+  const odd = [job, all].find((x) => !none(x) && !reads(x))?.line
+    ?? (lost.find(([, words]) => MONEY.test(words)) ?? (job ? null : lost[0]))?.[0]
+    ?? (text.findIndex((l, i) => end >= 0 && i > end && /^\W*dollars? per (?:job|batch)\b/i.test(l)) + 1 || null);
+  if (odd) return { problem: `line ${odd} of ${GATE_FILE}${text[odd - 1] ? ` ("${text[odd - 1].trim().slice(0, 60)}")` : ''} cannot be read as a ceiling in money and may be one, so ${NO_START}. It should read "dollars per job: <a number above 0, or none> | stop | <why>", or the same with "dollars per batch", above the first "## " line` };
+  return { dollars: none(job) ? JOB_DOLLARS : job.value };
 }
 
 /** The model a job runs on: its model: field, else opus (aisle/WORKER.md "Model. Opus; Fable never"). */
@@ -289,12 +733,16 @@ export function setupOf(goalText) {
 }
 
 /** One stream-json line into the run's counts: turns, responses, tokens by model, subagents, the result, and what pays for it
- * when that is not the plan (job wk1: `r.paid`, and `r.credits` for usage credits near the plan's limit). Never its text. */
+ * when that is not the plan (job wk1: `r.paid`, and `r.credits` for usage credits near the plan's limit). Never its text.
+ * Job wg1: `r.init` is the session its first line names, `r.early` an answer before any first line, and `r.dollars` what its own
+ * answer says it cost: a total of the run so far in each result line, so the highest counts and none is added to another. */
 export function countLine(r, line) {
   let e;
   try { e = JSON.parse(line); } catch { return; }
   if (!e || typeof e !== 'object') return;
   const num = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Number(x) : 0);
+  if ((e.type === 'assistant' || e.type === 'user') && !r.init) r.early = true;
+  if (e.type === 'assistant') r.uncosted ||= 'work';   // no answer has named what this cost yet
   if (e.type === 'assistant' && e.message && typeof e.message === 'object') {
     const id = String(e.message.id ?? '');
     const model = String(e.message.model ?? '');
@@ -313,6 +761,7 @@ export function countLine(r, line) {
       for (const c of e.message.content) if (c?.type === 'tool_use' && (c.name === 'Task' || c.name === 'Agent')) r.agentUses.add(String(c.id ?? r.agentUses.size));
     }
   } else if (e.type === 'system') {
+    if (e.subtype === 'init') { r.init = { session: typeof e.session_id === 'string' ? e.session_id : '', sandbox: e.sandbox_enabled === true, version: String(e.claude_code_version ?? '') }; r.gated = false; }   // each first line is checked
     r.paid = paidInInit(e) || r.paid;
   } else if (e.type === 'rate_limit_event') {
     const c = creditsIn(e);
@@ -320,6 +769,10 @@ export function countLine(r, line) {
     if (c.says === 'paying') r.paid = 'usage credit';
   } else if (e.type === 'result') {
     const subtype = String(e.subtype ?? '');
+    const cost = e.total_cost_usd, priced = typeof cost === 'number' && Number.isFinite(cost) && cost >= 0;
+    r.priced = priced;
+    r.uncosted = priced && cost > 0 ? '' : 'answer';     // the last answer itself names none
+    if (priced && cost > 0) r.dollars = Math.max(r.dollars || 0, cost);
     r.result = { subtype: SAFE_VALUE.test(subtype) ? subtype : 'other', turns: num(e.num_turns), durationMs: num(e.duration_ms), isError: e.is_error === true };
   }
 }
@@ -339,6 +792,15 @@ export function gateLogCounts(text) {
 }
 
 const round1 = (n) => Math.round(n * 10) / 10;
+/** What a run lacked of its fence: nothing of it is committed or pushed (jobs wg1 and a11a). In the room's words, the screen's, and what to do. */
+const LACKS = {
+  gate: ['its safety gate was missing', 'ran without its safety gate', 'Install AIsle\'s plugin again and look that no setting switches hooks off'],
+  sandbox: ['its sandbox was missing', 'ran without its sandbox', 'Look at wall 49 (docs/WALLS.md): bubblewrap and socat'],
+  version: ['its version was not tested', 'was another version of Claude Code than the one that the self-test passed with', 'Claude Code was updated in between: look that no more than one is installed'],
+};
+const bareEnd = (ended) => Object.hasOwn(LACKS, ended ?? '');
+/** The last line a program said, for the foreman's screen: short, and with nothing in it that is long enough to be a key. */
+const lastLine = (d) => (String(d).trim().split(/\r?\n/).pop() ?? '').replace(/[A-Za-z0-9_-]{24,}/g, '...').slice(0, 160);
 const iso = (ms) => new Date(ms).toISOString();
 const hhmmZ = (ms) => iso(ms).slice(11, 16) + 'Z';
 /**
@@ -373,6 +835,8 @@ export function runsRecord(r, { withArm = false } = {}) {
     tokens, caps: r.caps ? { turns: r.caps.turns, minutes: r.caps.minutes } : null,
     ended: r.ended, exit: Number.isInteger(r.exitCode) ? r.exitCode : null, signal: r.signal && SAFE_VALUE.test(r.signal) ? r.signal : null,
     saves: r.saves || 0, secretHeld: r.secretHeld || 0, outside: r.outside ?? null,
+    // Job wg1: what the run cost by its own answer, or its whole ceiling where it named no cost ("dollarsSaid": false).
+    ...(r.ceiling && (r.dollars > 0 || r.priced) ? { dollars: Math.round((r.dollars || 0) * 100) / 100, dollarsSaid: !r.unpriced, dollarsCap: r.ceiling } : {}),
     ...(r.envStep ? { envStep: r.envStep } : {}),
     // Job cl6b: how many times a foreman started again took this run over (its turns after that are not counted).
     ...(r.adopted ? { adopted: r.adopted } : {}),
@@ -510,12 +974,13 @@ export function fileRoom({ roomFile, outbox, roomMessages, clock = { now: () => 
 
 // ---- 3. Processes and git ----------------------------------------------------------------------------------------------
 
-/** A command → { code, out, err }; never throws. */
-export function sh(cmd, args, { cwd, env, timeout = 120_000, shell = false } = {}) {
+/** A command → { code, out, err, cut: ended by `timeout` }; never throws. */
+export function sh(cmd, args, { cwd, env, timeout = 120_000, shell = false, input = null } = {}) {
   return new Promise((done) => {
-    execFile(cmd, args, { cwd, env, timeout, shell, windowsHide: true, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8' }, (e, out, err) => {
-      done({ code: e ? (Number.isInteger(e.code) ? e.code : 1) : 0, out: String(out ?? ''), err: String(err ?? '') });
+    const child = execFile(cmd, args, { cwd, env, timeout, shell, windowsHide: true, maxBuffer: 256 * 1024 * 1024, encoding: 'utf8' }, (e, out, err) => {
+      done({ code: e ? (Number.isInteger(e.code) ? e.code : 1) : 0, out: String(out ?? ''), err: String(err ?? ''), cut: Boolean(e?.killed) });
     });
+    if (input !== null) { child.stdin?.on('error', () => {}); child.stdin?.end(input); }
   });
 }
 
@@ -540,7 +1005,7 @@ export function alive(pid) {
 export async function procInfo(pid, { platform = process.platform } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   if (platform === 'win32') {
-    const ps = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { [Console]::Out.Write((@{ cmd = [string]$p.CommandLine; at = $p.CreationDate.ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress)) }`;
+    const ps = `[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; $p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { [Console]::Out.Write((@{ cmd = [string]$p.CommandLine; at = $p.CreationDate.ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress)) }`;
     const r = await sh('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 60_000 });
     try {
       const j = JSON.parse(r.out);
@@ -597,9 +1062,7 @@ export async function killTree(pid, { hard = false } = {}) {
 
 /** This foreman's own folder: aisle-foreman/<machine> in the clone's git folder (a worktree's .git is a file), never committed. */
 export function stateDirOf(repo, machine) {
-  let common = '';
-  try { common = execFileSync('git', ['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim(); } catch { common = ''; }
-  return join(common || join(repo, '.git'), 'aisle-foreman', String(machine).toLowerCase());
+  return join(commonDir(repo) || join(repo, '.git'), 'aisle-foreman', String(machine).toLowerCase());
 }
 
 /** How many runs an earlier foreman left that are not over, by its runs.json. One that cannot be read may hold some: 1. */
@@ -624,14 +1087,21 @@ export async function loadTools(repo) {
 
 // ---- 4. The foreman ------------------------------------------------------------------------------------------------------
 
+/** The hooks that git starts at the foreman's own work in a job's folder: its checkout, its adds, its commits. Its push goes from the project's own checkout. */
+const COMMIT_HOOKS = ['post-checkout', 'pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'post-index-change', 'reference-transaction', 'pre-auto-gc'];
+
 /** What runs.json keeps of a run, so a foreman started again can adopt it (job cl6b). Local only: never committed. */
 const KEPT = ['job', 'chain', 'source', 'model', 'try', 'state', 'pid', 'proc', 'branch', 'dir', 'base', 'startedAt', 'postedAt', 'seqBefore',
   'claimSeq', 'claimAt', 'ran', 'lastRunningAt', 'changedAt', 'saves', 'secretHeld', 'unsaved', 'savedPart', 'ended', 'endedAt', 'envStep', 'killAt', 'pushFrom',
-  'pushTries', 'nextPushAt', 'doneLine', 'adopted', 'exitCode', 'signal', 'caps', 'result', 'outside'];
+  'pushTries', 'nextPushAt', 'doneLine', 'adopted', 'exitCode', 'signal', 'caps', 'result', 'outside', 'gated', 'ceiling', 'dollars', 'priced', 'unpriced', 'uncosted', 'batch', 'version', 'spawnedAt', 'git', 'hooks', 'baseAt'];
 
 /**
  * One foreman. Everything outside is injectable for tests: room ({ read, post, has? }), clock ({ now }), worker (an argv
  * array for every job, or null for claude -p), spawn, procInfo. → { tick, runs, settled, stop, posts }.
+ *
+ * `fence` (jobs wg1 and a11a): a worker that is Claude Code starts and stays only with its safety gate, its sandbox and its ceiling in
+ * money, and none before the self-test passed with the version that `claudeVersion` gives (asked again at each start).
+ * main() always gives it. Left out, each start says so on the screen: a test's stand-in that runs no hooks has no gate to show.
  */
 export function createForeman(opts) {
   const {
@@ -639,6 +1109,7 @@ export function createForeman(opts) {
     hours = null, setup = null, worker = null, data = '', projectName = '', roomName = '', spawn: spawnIt = spawnWorker,
     lockLeftMs = 10_000, noSaveMinutes = NO_SAVE_MINUTES, runningMinutes = RUNNING_MINUTES, tickSeconds = TICK_SECONDS, log = () => {},
     env = process.env, procInfo: procOf = procInfo, payByKey = false, whoPays: askWhoPays = whoPays,
+    fence = false, pluginDir = PLUGIN_ROOT, graceMs = CEILING_GRACE_MS, claudeVersion = claudeVersionOf, gateTryMs = 20_000,
   } = opts;
   if (!MACHINE.test(String(machine || ''))) throw new Error(`--machine is letters, digits, ".", "_" and "-", at most 32, not "${String(machine).slice(0, 40)}"`);
   if (!room || typeof room.read !== 'function' || typeof room.post !== 'function') throw new Error('the foreman needs a room to read and post to');
@@ -652,10 +1123,152 @@ export function createForeman(opts) {
   let busy = false, stopping = false, lastTick = null, planAt = -Infinity, cache = null, slotsSaid = false, recovered = false;
   const said = new Set();
   const batch = { key: null, ran: 0 };
+  // What each batch has cost (job wg1): by its Send:, so that a moment with no worker does not begin the count anew.
+  const spent = new Map();
+  /** What a batch has cost, with each run of it that is at work counted at its whole ceiling. */
+  const batchCost = (key, gate) => (spent.get(key) || 0) + (fence && real ? runs.filter((r) => r.batch === key && active(r)).reduce((n, r) => n + (r.ceiling ?? ceilingOf(gate).dollars ?? JOB_DOLLARS), 0) : 0);
+  let deadStarts = 0;        // workers in a row that were over before their first line
   const exits = new Map();
   const letGo = new Map();   // run → ends the wait for what its worker left behind, once the worker itself has ended (job wk4)
 
-  const git = (args, cwd = repo, o = {}) => sh('git', args, { cwd, env: o.env || env, timeout: o.timeout || 120_000 });
+  const place = gitOf(repo);
+  /**
+   * Each filter that git's settings name anywhere, switched off for the foreman's git: it runs outside the sandbox in a folder that a worker wrote,
+   * whose .gitattributes switches any of them on, and most find a part of themselves in that folder first (a path in it, "python -m", .lfsconfig).
+   * Their names are asked as that git reads its settings, not as a file in the project's .git may turn it, and again after a minute: a person can
+   * install one while the foreman runs. Nothing read is not "none": the setting of `still` is always among them.
+   */
+  let filters = null;
+  async function noFilters() {
+    if (!fence || !real) return [];
+    if (!filters || clock.now() - filters.at >= MIN) {
+      const l = await sh('git', ['config', '--name-only', '--null', '--get-regexp', '^(filter\\.|core\\.fsmonitor$)'], { cwd: repo, timeout: 60_000, env: withSet({ ...env, ...(place ? lookInto(state, 'main', place, place.top) : {}) }, still()) });
+      if (l.code === 0) {
+        const names = [...new Set(l.out.split('\0').filter((k) => k.startsWith('filter.')).map((k) => k.slice(0, k.lastIndexOf('.'))))];
+        filters = { at: clock.now(), names, off: names.flatMap((k) => [[`${k}.clean`, ''], [`${k}.smudge`, ''], [`${k}.process`, ''], [`${k}.required`, 'false']]) };
+      } else if (!filters) throw new Error('git\'s settings could not be read, so nobody can say which programs they start');
+    }
+    return filters.off;
+  }
+  /** The foreman's git in the project itself; `index`: with the checkout's list of files. */
+  const git = async (args, { index = false, hooks = '', input = null } = {}) => sh('git', args, { cwd: repo, timeout: 120_000, input, env: withSet({ ...env,
+    ...(place ? lookInto(state, 'main', place, place.top) : {}), ...(place && index ? { GIT_INDEX_FILE: slashed(join(place.own, 'index')) } : {}) }, [...still(hooks), ...await noFilters()]) });
+  /** What git is given in a job's folder: its git is the one it was made with, whatever stands there by now. */
+  const jobGit = (r) => (r.git && place ? { ...lookInto(state, r.branch, { own: r.git, common: place.common }, r.dir, r.branch), GIT_INDEX_FILE: slashed(join(r.git, 'index')) } : {});
+  /** And no hook at all, where the worker is Claude Code: the job's `Setup:` line can put one in after the look for them (hooksIt). */
+  const jobHooks = (r) => still(fence && real ? slashed(join(shared, 'no-hooks')) : r.hooks);
+  const gitIn = async (r, args, o = {}) => sh('git', args, { cwd: r.dir, timeout: 120_000, env: withSet({ ...(o.env || env), ...jobGit(r) }, [...jobHooks(r), ...await noFilters()]) });
+  /** The same for the gate's looks into it, which it takes outside the sandbox too: beside what the worker's own environment tells git. */
+  const gateGit = async (r) => withSet({ ...Object.fromEntries(Object.entries(workerEnv).filter(([k]) => /^GIT_CONFIG_(COUNT|(KEY|VALUE)_\d+)$/.test(k))), ...jobGit(r) }, [...jobHooks(r), ...await noFilters()]);
+  /** The hooks for the foreman's git: the shared ones where the project keeps its own in the folder itself, as a worker writes there. */
+  async function hooksFor() {
+    const set = (await git(['config', '--type=path', '--get', 'core.hooksPath'])).out.trim(), there = relative(resolve(worktrees), resolve(set));
+    return place && set && (!isAbsolute(set) || !(there.startsWith('..') || isAbsolute(there))) ? slashed(join(place.common, 'hooks')) : '';
+  }
+  /**
+   * What the shared branch holds, as the server has it (job a11a): a small clone of the foreman's own beside runs.json, this branch alone,
+   * one commit deep, and of its files those that are read. In the project's .git a worker can turn a branch's name round, and write an
+   * object that says something else than its name (git does not look at that when it reads one), so nothing is decided by what is in there.
+   */
+  const shared = join(state, 'shared.git');
+  const dropShared = () => { try { clearAway(shared); } catch { /* a file in it is held: the next look */ } };
+  // The project's settings come first (its server, its sign-in): what the foreman says holds over them. No hook of anybody's has a part in it.
+  // One of them says that the project has a working copy. This clone has none, and git fetches into the branch its HEAD names only when told so.
+  const ask = async (args, o = {}) => sh('git', args, { cwd: o.cwd || repo, timeout: o.timeout || 120_000, input: o.input ?? null,
+    env: withSet({ ...env, GIT_DIR: slashed(shared), ...(o.env || {}) }, [...(place ? [['include.path', slashed(join(place.common, 'config'))], ['core.bare', 'true']] : []), ...still(slashed(join(shared, 'no-hooks'))), ...await noFilters()]) });
+  async function makeShared() {
+    if (existsSync(join(shared, 'HEAD'))) return;
+    const form = (await git(['rev-parse', '--show-object-format'])).out.trim();
+    mkdirSync(state, { recursive: true });
+    const r = await sh('git', ['init', '--quiet', '--bare', '--template=', ...(form === 'sha256' ? ['--object-format=sha256'] : []), slashed(shared)], { cwd: state, env, timeout: 60_000 });
+    if (r.code !== 0) throw new Error(`the foreman's own clone could not be made in ${state}`);
+  }
+  /** The commit that the shared branch is at now, brought into that clone. */
+  async function tip() {
+    const b = await baseBranch();
+    await makeShared();
+    const get = () => ask(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--depth=1', '--filter=blob:none', remote, `+refs/heads/${b}:refs/heads/${b}`]);
+    let f = await get();
+    // One that was ended in the middle (its time limit, a kill, a power cut) leaves its lock in there, and each later one fails on it: that
+    // clone goes, and one made anew asks once more. Not in the same look after a time limit: the server is silent, and the workers wait.
+    if (f.code !== 0) { dropShared(); if (!f.cut) { await makeShared(); f = await get(); } }
+    const at = f.code === 0 ? (await ask(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`])).out.trim() : '';
+    if (!at) throw new Error(`${remote}/${b} could not be fetched from the server`);
+    return at;
+  }
+  /** Files of that commit → [text, or null for one that is not in it]. One that is in it and cannot be read is an error, never "not there". */
+  async function filesAt(at, paths) {
+    const unread = (p) => { dropShared(); return new Error(`${p} on ${remote}/${base} could not be read`); };
+    const list = await ask(['ls-tree', '-z', '--full-tree', at, '--', ...paths]);
+    if (list.code !== 0) throw unread('what is');
+    const ids = new Map(list.out.split('\0').filter(Boolean).map((l) => [l.slice(l.indexOf('\t') + 1), l.split(/[ \t]/)[2]]));
+    return Promise.all(paths.map(async (p) => {
+      if (!ids.has(p)) return null;
+      const f = await ask(['cat-file', 'blob', ids.get(p)]);
+      if (f.code !== 0) throw unread(p);
+      return f.out;
+    }));
+  }
+  /**
+   * What in a job's new folder is not what the server's commit holds, in words for the owner, or '' (job a11a). The folder was made out of the
+   * project's .git; the list of what must be in it is that of the foreman's own clone. Each file must hold what that list says, and nothing
+   * else may lie there. Only where a hook of the owner's runs at a checkout can it have made a file: there git's list of what it put in counts.
+   */
+  async function notTheServers(r) {
+    const again = join(state, `check-${process.pid}`), index = `${again}.index`, look = { cwd: r.dir, env: { GIT_INDEX_FILE: slashed(index), GIT_WORK_TREE: slashed(r.dir) } };
+    try {
+      if ((await ask(['read-tree', r.baseAt], look)).code !== 0) return 'its list of files';
+      const listed = (l) => (l.code === 0 ? l.out.split('\0').filter(Boolean) : null), name = (l) => l.slice(l.indexOf('\t') + 1);
+      const hook = (await git(['rev-parse', '--git-path', 'hooks/post-checkout'], { hooks: r.hooks })).out.trim(), hooked = Boolean(hook) && existsSync(resolve(repo, hook));
+      const theirs = listed(await ask(['ls-files', '-s', '-z'], look)), made = listed(hooked ? await gitIn(r, ['ls-files', '-s', '-z']) : await ask(['ls-files', '--others', '-z'], look));
+      if (!theirs || !made) return 'its list of files';
+      const should = new Set(theirs), more = made.find((l) => !should.has(l));
+      if (more) return name(more);
+      const c = await ask(['update-index', '--refresh'], { ...look, timeout: 10 * MIN, env: { ...look.env, GIT_ALTERNATE_OBJECT_DIRECTORIES: slashed(join(place.common, 'objects')) } });
+      if (c.code === 0) return '';
+      const odd = c.out.split(/\r?\n/).flatMap((l) => /^(.+): needs update$/.exec(l)?.[1] ?? []);
+      if (!odd.length) return 'its list of files';
+      // git also names a file whose line ends the project's own rules would change: the same to the byte is the same.
+      const ids = new Map(theirs.map((l) => [name(l), l.split(' ')[1]]));
+      const are = (await ask(['hash-object', '--no-filters', '--stdin-paths'], { cwd: r.dir, input: `${odd.join('\n')}\n` })).out.trim().split(/\r?\n/);
+      // Nor is what git itself puts there out of the server's file: one with mixed line ends under `eol=crlf`, an old $Id$ line.
+      clearAway(again);
+      await ask(['checkout-index', `--prefix=${slashed(again)}/`, '-z', '--stdin'], { ...look, input: odd.map((f) => `${f}\0`).join('') });
+      const own = (await ask(['hash-object', '--no-filters', '--stdin-paths'], { cwd: r.dir, input: odd.map((f) => `${slashed(join(again, f))}\n`).join('') })).out.trim().split(/\r?\n/);
+      const other = odd.find((f, i) => !ids.get(f) || (ids.get(f) !== are[i] && own[i] !== are[i])) ?? '';
+      // Two names that differ by case alone are one file on this disk: it holds the one that came last.
+      const file = (f) => { try { const s = statSync(join(r.dir, f), { bigint: true }); return `${s.dev} ${s.ino}`; } catch { return ''; } };
+      const twin = other && [...ids.keys()].find((f) => f !== other && f.toLowerCase() === other.toLowerCase() && file(f) && file(f) === file(other));
+      return twin ? { twins: [twin, other].sort().join(' and ') } : other;
+    } finally { clearAway(index); clearAway(again); }
+  }
+  /**
+   * Why no worker of Claude Code may start in this project yet, or '' (job a11a): git starts a program of the owner's by itself, and at the
+   * foreman's own work it would run outside the sandbox on what a worker wrote. It is neither run there nor left out in silence. Such are a hook at
+   * a commit, and a filter (git-lfs is one) that a file of the shared branch goes through, by the rules at the server or by this .git's own.
+   */
+  async function readsTheFolder(r) {
+    return !fence || !real ? '' : await filtersIt(r) || await hooksIt(r);
+  }
+  async function hooksIt(r) {
+    const hooks = resolve(repo, (await git(['rev-parse', '--git-path', 'hooks'], { hooks: r.hooks })).out.trim());
+    // On Windows git takes a hook with .exe at its end too.
+    const there = (f) => { try { accessSync(join(hooks, f), constants.X_OK); return true; } catch { return false; } };
+    const runs = COMMIT_HOOKS.filter((h) => there(h) || (process.platform === 'win32' && there(`${h}.exe`)));
+    return !runs.length ? '' : `git starts a program at each commit here (${runs.join(', ')} in ${hooks}), and at the foreman's own commits it would run outside the sandbox on what a worker wrote, so ${NO_START}. Start the foreman in another clone of the project, one whose git has no such hook`;
+  }
+  async function filtersIt(r) {
+    await noFilters();
+    if (!filters.names.length) return '';
+    const index = join(state, `check-${process.pid}.index`), look = { env: { GIT_INDEX_FILE: slashed(index) } };
+    try {
+      const files = (await ask(['read-tree', r.baseAt], look)).code === 0 ? await ask(['ls-files', '-z'], look) : null;
+      const rules = ['check-attr', '--cached', '--stdin', '-z', 'filter'], by = files?.code === 0 ? [await ask(rules, { ...look, input: files.out }), await git(rules, { input: files.out })] : [];
+      if (!by.length || by.some((x) => x.code !== 0)) throw new Error(`which files of ${remote}/${r.base} go through a filter of git's could not be read`);
+      const all = by.map((x) => x.out).join('').split('\0'), at = all.findIndex((x, i) => i % 3 === 2 && filters.names.includes(`filter.${x}`));
+      return at < 0 ? '' : `this project keeps files through a git filter (${all[at - 2]}: ${all[at] === 'lfs' ? 'git-lfs' : all[at]}), and at the foreman's own commits it would run outside the sandbox on what a worker wrote, so ${NO_START} in this project yet. Do its jobs in a chat of your own until AIsle can`;
+    } finally { clearAway(index); }
+  }
   const note = (t) => { if (!said.has(t)) { said.add(t); log(t); } };
   const post = async (text) => { await room.post(text); };
   /**
@@ -670,9 +1283,11 @@ export function createForeman(opts) {
   // `dir`. A --worker command that is another program loses its keys too, and cannot be asked. `whoPays` is an option so
   // that a test never asks the computer's own Claude Code.
   const program = worker ? (Array.isArray(worker) ? worker : words(worker))[0] : 'claude';
-  const asked = !payByKey && isClaude(program);
-  const { env: workerEnv, took } = payByKey ? { env, took: [] } : planEnv(env, { own: !isClaude(program) });
-  const payer = (dir) => (asked ? askWhoPays({ exe: program, cwd: dir, env: workerEnv, took }) : { ok: true });
+  const real = isClaude(program), asked = !payByKey && real;
+  const { env: planned, took } = payByKey ? { env, took: [] } : planEnv(env, { own: !real });
+  // Job wg1: Claude Code's two ways to start without a plugin's hooks are not passed on, also where somebody chose to pay by use.
+  const workerEnv = fence ? withHooks(planned) : planned;
+  const payer = (dir, r = null) => (asked ? askWhoPays({ exe: program, cwd: dir, env: { ...workerEnv, ...(r ? jobGit(r) : place ? lookInto(state, 'main', place, place.top) : {}) }, took }) : { ok: true });
   // Who has a plan and, say, a company's gateway set finds here why the workers go past it. On the screen alone: names, no values.
   if (took.length) note(`left out of the workers' environment, as each can bill by use or pick another model: ${took.join(', ')}`);
   const saidInRoom = new Set();
@@ -698,6 +1313,46 @@ export function createForeman(opts) {
     creditsLogin = r.login || '';
     return sayPaid(creditsPay(when, Boolean(creditsLogin)));
   }
+  if (real && !fence) note('no fence was asked for: this foreman does not check its workers\' safety gate, their sandbox nor what they cost');
+  // Job wg1: once a worker showed no gate, or no cost, nothing new starts until a person has looked and started the foreman again.
+  let fenceHeld = '';
+  const holdAll = (why) => { fenceHeld ||= why; note(why); };
+  /** Why no worker of Claude Code may start in `dir` now, or '' (job wg1). */
+  const unsafe = (dir, gate, version = fence && real ? claudeVersion(workerEnv) : '') => (!fence || !real ? '' : fenceHeld || ceilingOf(gate).problem
+    || fenceProblem({ dir, state, machine: me, version, env: workerEnv, pluginDir, more: state === stateDirOf(repo, me) ? '' : ` --state "${state}"` }));
+  /** Whether a run's worker is Claude Code by its program's name: its own, as a foreman started again can have been given another. */
+  const isReal = (r) => (Array.isArray(r.proc?.argv) ? isClaude(r.proc.argv[0]) : real);
+  /** A run of which nothing is committed or pushed: something of its fence was missing, or it was over before it showed any. */
+  const bareRun = (r) => bareEnd(r.ended) || Boolean(fence && r.pid && isReal(r) && !r.gated);
+  /**
+   * What a run's worker has not shown of its fence: 'gate', 'sandbox', 'version', or '' (all is there, or nothing can be said yet).
+   * Asked of each worker that is Claude Code, by its program's name or by its first line. The proof is the gate's own log, not that the plugin is there.
+   */
+  function unfenced(r) {
+    if (r.gated || !(isReal(r) || r.init)) return '';
+    // Its first line went to an earlier foreman: the start of this job and this take is looked for, of whichever session.
+    const late = !r.init && Boolean(r.adopted || r.ended === 'lost');
+    if (!r.init && !late) return r.early ? 'gate' : '';
+    let log = '';
+    try { log = readFileSync(join(r.dir, LOG_FILE), 'utf8'); } catch { /* no gate wrote one */ }
+    if (!gateShown(log, { job: r.job, taken: r.jobFile?.taken, session: late ? null : r.init.session })) return 'gate';
+    // Its first line gone too: Claude Code does not start without a sandbox when it is given the foreman's settings, so that is looked for.
+    if (late ? !r.proc?.argv?.includes('--settings') : !r.init.sandbox) return 'sandbox';
+    if (!late && r.version && r.init.version !== r.version) return 'version';
+    r.gated = true;
+    return '';
+  }
+  /** At each piece a worker says: with no gate it is ended at once, and soon after an answer that passed its ceiling. */
+  function guard(r) {
+    if (!fence || r.state !== 'running') return;
+    const lacks = unfenced(r);
+    if (lacks) { kill(r, lacks, clock.now()).catch(() => { /* the next look ends it */ }); return; }
+    if (r.dollars >= r.ceiling && !r.over) {
+      r.over = true;
+      // One that has finished says its result and ends by itself; one that goes on (a program it left at work gives it another turn) is ended.
+      setTimeout(() => { if (r.state === 'running' && !r.left && !r.exited) kill(r, 'money', clock.now()).catch(() => { /* the next look ends it */ }); }, graceMs).unref();
+    }
+  }
   const active = (r) => ['pending', 'starting', 'running', 'killing'].includes(r.state);
   const live = (...s) => runs.filter((r) => s.includes(r.state));
   /** How long a Claim: stays open with no end (job.mjs's CLAIM_HOURS, the rule openClaim and takeable read). */
@@ -713,23 +1368,26 @@ export function createForeman(opts) {
 
   async function baseBranch() {
     if (base) return base;
-    const h = await git(['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`]);
-    if (h.code === 0 && h.out.trim()) base = h.out.trim().slice(remote.length + 1);
-    else base = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/master`])).code === 0 ? 'master' : 'main';
+    await makeShared();
+    const h = await ask(['ls-remote', '--symref', remote, 'HEAD', 'refs/heads/master']);
+    if (h.code !== 0) throw new Error(`${remote} could not be asked for its branches`);
+    base = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(h.out)?.[1] ?? (/\srefs\/heads\/master$/m.test(h.out) ? 'master' : 'main');
     return base;
   }
-  const show = async (path) => { const r = await git(['show', `${remote}/${await baseBranch()}:${path}`]); return r.code === 0 ? r.out : null; };
 
-  /** The plan, gate, draw and goal at <remote>/<base>, fetched at most every PLAN_FETCH_MINUTES. */
-  async function project(now) {
-    if (cache && now - planAt < PLAN_FETCH_MINUTES * MIN) return cache;
-    const b = await baseBranch();
-    const f = await git(['fetch', '--quiet', remote, b]);
-    if (f.code !== 0 && cache) return cache;
-    const [plan, done, gate, draw, goal] = await Promise.all([show(PLAN_FILE), show(DONE_FILE), show(GATE_FILE), show(DRAW_FILE), show(GOAL_FILE)]);
-    if (plan === null) throw new Error(`no ${PLAN_FILE} on ${remote}/${b}`);
+  /** The plan, gate, draw and goal at <remote>/<base>, fetched at most every PLAN_FETCH_MINUTES; `anew`: now, or not at all. */
+  async function project(now, { anew = false } = {}) {
+    if (!anew && cache && now - planAt < PLAN_FETCH_MINUTES * MIN) return cache;
+    let at, files;
+    try {
+      at = await tip();
+      if (cache?.at === at) { planAt = now; return cache; }
+      files = await filesAt(at, [PLAN_FILE, DONE_FILE, GATE_FILE, DRAW_FILE, GOAL_FILE, WALLS_FILE]);
+    } catch (e) { if (cache && !anew) return cache; throw e; }
+    const [plan, done, gate, draw, goal, walls] = files;
+    if (plan === null) throw new Error(`no ${PLAN_FILE} on ${remote}/${base}`);
     const text = tools.planFrom((p) => (p === PLAN_FILE ? plan : p === DONE_FILE ? done : null), PLAN_FILE).text;
-    cache = { plan: tools.parsePlan(text), gate: parseGate(gate ?? ''), draw: draw === null ? null : drawnJobs(draw), setup: setup ?? setupOf(goal) };
+    cache = { at, plan: tools.parsePlan(text), gate: { ...parseGate(gate ?? ''), text: gate ?? '' }, draw: draw === null ? null : drawnJobs(draw), setup: setup ?? setupOf(goal), walls };
     planAt = now;
     return cache;
   }
@@ -742,26 +1400,30 @@ export function createForeman(opts) {
     for (const r of live('running')) r.ran += counted;
     // A sleep is no time without work either, while the claim is still this machine's (a longer one ends the run, by design:
     // another may have taken the job). A laptop closed for 45 minutes killed its running jobs as it woke ("min no save").
-    if (d > SLEEP_GAP_MINUTES * MIN && d < claimHours() * 60 * MIN) for (const r of live('running')) r.changedAt += d - counted;
+    // Nor is it a worker's silence before its first line: it was held to have no safety gate, and every start was held for it.
+    if (d > SLEEP_GAP_MINUTES * MIN) for (const r of live('running')) {
+      if (d < claimHours() * 60 * MIN) r.changedAt += d - counted;
+      if (r.spawnedAt) r.spawnedAt = Math.min(now, r.spawnedAt + d - counted);
+    }
     if (runs.some(active)) batch.ran += counted;
     else { batch.key = null; batch.ran = 0; }
   }
 
   /** A worktree's sign of life: HEAD, its status, and each changed file's time and size. */
   // No look takes git's lock (--no-optional-locks): a foreman killed in that moment left it behind, and nothing could be saved after it.
-  async function fingerprint(dir) {
-    const [h, s] = await Promise.all([git(['rev-parse', 'HEAD'], dir), git(['--no-optional-locks', 'status', '--porcelain=v1', '-uall'], dir)]);
+  async function fingerprint(r) {
+    const [h, s] = await Promise.all([gitIn(r, ['rev-parse', 'HEAD']), gitIn(r, ['--no-optional-locks', 'status', '--porcelain=v1', '-uall', '--ignore-submodules=all'])]);
     const hash = createHash('sha1').update(h.out).update(s.out);
     for (const line of s.out.split(/\r?\n/).filter(Boolean).slice(0, 300)) {
       const p = line.slice(3).replace(/^"|"$/g, '').split(' -> ').pop();
-      try { const st = statSync(join(dir, p)); hash.update(`${p}\0${st.mtimeMs}\0${st.size}\n`); } catch { hash.update(`${p}\0gone\n`); }
+      try { const st = statSync(join(r.dir, p)); hash.update(`${p}\0${st.mtimeMs}\0${st.size}\n`); } catch { hash.update(`${p}\0gone\n`); }
     }
     return hash.digest('hex');
   }
 
   /** Paths outside the job's worktree that changed: the clone's status and new folders beside it (T10). */
   async function outsideNow() {
-    const s = await git(['--no-optional-locks', 'status', '--porcelain=v1'], repo);
+    const s = await git(['--no-optional-locks', 'status', '--porcelain=v1', '--ignore-submodules=dirty'], { index: true });
     const wt = relative(repo, worktrees).split(/[\\/]/).join('/');
     const paths = s.out.split(/\r?\n/).filter(Boolean).map((l) => l.slice(3)).filter((p) => !(wt && !wt.startsWith('..') && (p === `${wt}/` || p.startsWith(`${wt}/`) || `${wt}/`.startsWith(p))));
     let beside = [];
@@ -770,9 +1432,9 @@ export function createForeman(opts) {
   }
 
   /** The identity for the foreman's commits: git's own, else the base commit's author (no address is made up here). */
-  async function identity(dir) {
-    if ((await git(['var', 'GIT_COMMITTER_IDENT'], dir)).code === 0) return {};
-    const a = await git(['log', '-1', '--format=%an%x00%ae', `${remote}/${await baseBranch()}`], dir);
+  async function identity(r) {
+    if ((await gitIn(r, ['var', 'GIT_COMMITTER_IDENT'])).code === 0) return {};
+    const a = await ask(['log', '-1', '--format=%an%x00%ae', r.baseAt]);
     const [name = 'AIsle foreman', email = ''] = a.out.trim().split('\0');
     return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
   }
@@ -782,7 +1444,7 @@ export function createForeman(opts) {
    * folder fails. Its worker is gone, so a lock that lies there unchanged for ten seconds is nobody's: it is taken away. → try again?
    */
   async function dropLeftLock(r) {
-    const lock = (await git(['rev-parse', '--path-format=absolute', '--git-path', 'index.lock'], r.dir)).out.trim();
+    const lock = r.git ? join(r.git, 'index.lock') : (await gitIn(r, ['rev-parse', '--path-format=absolute', '--git-path', 'index.lock'])).out.trim();
     const seen = () => { try { const s = statSync(lock); return `${s.ino} ${s.mtimeMs} ${s.size}`; } catch { return ''; } };
     const was = lock ? seen() : '';
     if (!was) return false;
@@ -799,10 +1461,10 @@ export function createForeman(opts) {
    * and git only warns of it: its files are on this disk and nowhere else. A submodule the project names is none. → words, or ''
    */
   async function pointerAlone(r) {
-    const raw = (await git(['diff', '--cached', '--raw', '-z', `${remote}/${r.base || await baseBranch()}`], r.dir)).out.split('\0');
+    const raw = (await gitIn(r, ['diff', '--cached', '--raw', '-z', r.baseAt || `${remote}/${r.base || await baseBranch()}`])).out.split('\0');
     const added = raw.flatMap((x, i) => (/^:(?!160000)\d{6} 160000 /.test(x) ? [raw[i + 1]] : []));
     if (!added.length) return '';
-    const known = (await git(['config', '-f', '.gitmodules', '--get-regexp', '\\.path$'], r.dir)).out.split(/\r?\n/).map((l) => l.replace(/^\S+ /, ''));
+    const known = (await gitIn(r, ['config', '-f', '.gitmodules', '--get-regexp', '\\.path$'])).out.split(/\r?\n/).map((l) => l.replace(/^\S+ /, ''));
     const own = added.find((p) => !known.includes(p));
     return own ? `${own} has a git of its own, so its files are on this disk alone` : '';
   }
@@ -825,25 +1487,33 @@ export function createForeman(opts) {
     };
     const saved = () => { r.unsaved = ''; r.savedPart = false; };
     // Not `add -- . ':(exclude).aisle-job'`: naming an ignored file exits 1. Everything, then the job's files back out.
-    let add = await git(['add', '-A'], r.dir);
-    if (add.code !== 0 && last && await dropLeftLock(r)) add = await git(['add', '-A'], r.dir);
+    // A folder in there that has a git of its own is not looked into: that git's settings are the worker's (its commit's number was taken once).
+    const links = (await gitIn(r, ['ls-files', '-s', '-z'])).out.split('\0').flatMap((l) => (l.startsWith('160000 ') ? [`:(exclude,literal)${l.slice(l.indexOf('\t') + 1)}`] : []));
+    const all = links.length ? ['--', '.', ...links] : [];
+    let add = await gitIn(r, ['add', '-A', ...all]);
+    if (add.code !== 0 && last && await dropLeftLock(r)) add = await gitIn(r, ['add', '-A', ...all]);
     let left = '';
     if (add.code !== 0) {
-      const rest = await git(['add', '-A', '--ignore-errors'], r.dir);
+      const rest = await gitIn(r, ['add', '-A', '--ignore-errors', ...all]);
       if (rest.code > 1) return failed(add.err);
       if (rest.code) left = rest.err || add.err || 'git gave no reason';
     }
-    await git(['rm', '-q', '--cached', '--ignore-unmatch', '--', JOB_FILE, `${JOB_FILE}.*`], r.dir);
+    await gitIn(r, ['rm', '-q', '--cached', '--ignore-unmatch', '--', JOB_FILE, `${JOB_FILE}.*`]);
     left ||= await pointerAlone(r);
-    if ((await git(['diff', '--cached', '--quiet'], r.dir)).code === 0) return left ? failed(left, true) : saved();
-    const diff = await git(['diff', '--cached'], r.dir);
+    if ((await gitIn(r, [...SCAN_DIFF, '--cached', '--quiet'])).code === 0) return left ? failed(left, true) : saved();
+    const diff = await gitIn(r, [...SCAN_DIFF, '--cached']);
+    if (diff.code !== 0) {
+      // Not read to its end (too much of it, its time limit) is not "none found".
+      await gitIn(r, ['reset', '-q']);
+      return failed('it could not be looked through for secrets, so it stays on this disk alone');
+    }
     if (diffSecretHits(diff.out) > 0) {
       // D74: a secret scan before each commit. The change stays on disk, unstaged; the run's JSON counts the hold.
-      await git(['reset', '-q'], r.dir);
+      await gitIn(r, ['reset', '-q']);
       r.secretHeld = (r.secretHeld || 0) + 1;
       return failed('a line in it looks like a secret, so it stays on this disk alone');
     }
-    const c = await git(['commit', '-q', '-m', `${subject}\n\nAIsle-Job: ${r.job}${trailer ? ` ${trailer}` : ''}`], r.dir, { env: { ...env, ...r.identity } });
+    const c = await gitIn(r, ['commit', '-q', '-m', `${subject}\n\nAIsle-Job: ${r.job}${trailer ? ` ${trailer}` : ''}`], { env: { ...env, ...r.identity } });
     if (c.code !== 0) return failed(c.err || c.out);
     r.saves = (r.saves || 0) + 1;
     if (left) failed(left, true); else saved();
@@ -877,7 +1547,7 @@ export function createForeman(opts) {
     const checks = (node?.checks || []).map((c) => `- ${tools.checkText(c)}`);
     if (checks.length) parts.push(`The Done when as checks (the overseer runs them on your branch):\n${checks.join('\n')}`);
     parts.push([
-      `You work in this worktree on branch ${r.branch}, for job ${r.job} alone. Your caps: ${r.caps.turns} turns and ${r.caps.minutes} minutes;`,
+      `You work in this worktree on branch ${r.branch}, for job ${r.job} alone. Your caps: ${r.caps.turns} turns${r.ceiling && real ? `, $${r.ceiling}` : ''} and ${r.caps.minutes} minutes;`,
       'at a cap the foreman ends the run and commits what is on disk as unfinished.',
       'When to stop: commit your work on this branch, write RESUME.md (what is done, what is left), then end.',
       'The foreman pushes the branch and posts Done: for you. Never push, never post to a room, never edit aisle/PLAN.md or .aisle-job.',
@@ -902,7 +1572,7 @@ export function createForeman(opts) {
       }).concat(waiting);
       const tmp = join(state, `runs.json.${process.pid}.tmp`);
       const fd = openSync(tmp, 'w');
-      try { writeFileSync(fd, `${JSON.stringify({ v: 2, machine: me, pid: process.pid, ...(Number.isFinite(creditsUntil) ? { creditsUntil, creditsLogin } : {}), runs: list, mine: mine.slice(-200) }, null, 1)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+      try { writeFileSync(fd, `${JSON.stringify({ v: 2, machine: me, pid: process.pid, ...(Number.isFinite(creditsUntil) ? { creditsUntil, creditsLogin } : {}), spent: [...spent].filter(([k]) => k !== 'self').slice(-50), runs: list, mine: mine.slice(-200) }, null, 1)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
       whileHeld(() => renameSync(tmp, join(state, 'runs.json')));
     } catch { /* the record is for a person; the run goes on */ }
   }
@@ -948,6 +1618,8 @@ export function createForeman(opts) {
       }
       if (!saved || String(saved.machine) !== me || !Array.isArray(saved.runs)) { waiting = []; recovered = true; return; }
       waiting = saved.runs;
+      // With --self a batch is what one foreman takes from its start to its stop; one that was sent goes on.
+      for (const [k, n] of Array.isArray(saved.spent) ? saved.spent : []) if (Number(n) > 0) spent.set(String(k), Number(n));
       // Learned again it would cost a request that credits pay for (job wk1). Not where somebody chose to pay by use, and not when
       // it is not known of which sign-in it was said: then it is learned again, or who changed the account waited for the old one.
       if (!payByKey && saved.creditsLogin && Number(saved.creditsUntil) > now) { creditsUntil = Number(saved.creditsUntil); creditsLogin = String(saved.creditsLogin); }
@@ -970,7 +1642,7 @@ export function createForeman(opts) {
       }
       runs.push(r);
       if (r.dir && existsSync(r.dir)) {
-        r.identity = await identity(r.dir);
+        r.identity = await identity(r);
         try { r.jobFile = readJob(readFileSync(join(r.dir, JOB_FILE), 'utf8')); } catch { r.jobFile = null; }
       }
       if (r.state === 'pending') { log(`a restart: the claim of ${r.job} waits on`); continue; }
@@ -1042,7 +1714,8 @@ export function createForeman(opts) {
     const held = now < creditsUntil;
     const holds = () => { note(`nothing is claimed until ${iso(creditsUntil).slice(0, 16)}Z, when the plan's limit starts anew${creditsLogin ? ', or until another plan is signed in' : ''}: usage credits would pay`); return []; };
     if (held && (dry || now - creditsAsked < 10 * MIN)) return holds();
-    const st = tools.jobStates(p.plan, { now: new Date(now) });
+    // The walls as the shared branch has them (job a11a): a job that waited on one is free once it is struck there, with no new Send:.
+    const st = tools.jobStates(p.plan, { now: new Date(now), walls: p.walls });
     const t = tools.job.takeable(p.plan, st, { claims: lines, mine, machine: me, now, maxHours: self ? hours : null });
     const ours = new Set(runs.filter((r) => active(r) || r.state === 'ending' || r.state === 'pushing').map((r) => r.job));
     // A job this foreman gave way on is the other machine's until its Stalled:, or for the hours a claim stays open, by this
@@ -1071,10 +1744,16 @@ export function createForeman(opts) {
       let model;
       try { model = modelOf(node); } catch (e) { note(e.message); continue; }
       // The gate's foreman rules before a start (cl4: workers, hours per batch, dollars per batch, night).
-      const g = foremanStart({ job: { id: c.id, limits: {} }, gate: p.gate, state: { running: count, batchHours: (batch.key === null || batch.key === c.batch ? batch.ran : 0) / 3_600_000, batchDollars: 0, localTime: localHHMM(now) } });
+      const cost = batchCost(c.batch, p.gate), cap = p.gate.rules?.batchDollars;
+      const g = foremanStart({ job: { id: c.id, limits: {} }, gate: p.gate, state: { running: count, batchHours: (batch.key === null || batch.key === c.batch ? batch.ran : 0) / 3_600_000, batchDollars: cost, localTime: localHHMM(now) } });
       if (g.decision === 'deny') { note(g.message); break; }
+      // The gate counts by list price and waits for a rate in its line 12; the foreman has what each worker's own answer said (job wg1).
+      if (fence && real && cap?.value > 0 && cap.kind !== 'guide' && !cap.retired && cost >= cap.value) { note(`this batch has used $${cost.toFixed(2)}, a job at work counted at its whole ceiling, and line ${cap.line} of ${GATE_FILE} holds a batch to $${cap.value}: nothing new starts in it`); break; }
       // Job wk1: a job is claimed only while the plan pays, so none is claimed and given back for a sign-in.
       if (!dry && !picked.length) {
+        // Jobs wg1 and a11a: something of the fence is missing: nothing is claimed, so no job goes round between the machines for it.
+        const bare = unsafe(repo, p.gate);
+        if (bare) { note(bare); break; }
         const w = payer(repo);
         if (!w.ok) { await sayPaid(w.problem); break; }
         if (held) {
@@ -1088,7 +1767,7 @@ export function createForeman(opts) {
       if (dry) continue;
       if (batch.key === null) { batch.key = c.batch; batch.ran = 0; }
       const seqs = messages.map((m) => Number(m?.seq)).filter(Number.isFinite);
-      runs.push({ job: c.id, chain: c.chain, source: c.source, model, try: (Number(node?.tries) || 0) + 1, machine: me, state: 'pending', postedAt: now, seqBefore: seqs.length ? Math.max(...seqs) : null, ran: 0, turnIds: new Set(), messages: new Map(), agentUses: new Set() });
+      runs.push({ job: c.id, chain: c.chain, source: c.source, batch: c.batch, model, try: (Number(node?.tries) || 0) + 1, machine: me, state: 'pending', postedAt: now, seqBefore: seqs.length ? Math.max(...seqs) : null, ran: 0, turnIds: new Set(), messages: new Map(), agentUses: new Set() });
       count++;
       // Kept before the post, so a foreman stopped right after it still knows the claim is its own (job cl6b).
       saveState();
@@ -1110,18 +1789,34 @@ export function createForeman(opts) {
     r.state = 'starting';
     r.startedAt = now;
     saveState();
+    // The plan, the gate with its ceiling, the goal with its Setup: line and the folder are all of the one commit the server has now.
+    let p;
+    try { p = await project(now, { anew: true }); } catch (e) { note(`${r.job}: ${e.message}`); return envFail(r, 'fetch', now); }
     const b = await baseBranch();
     r.base = b;
-    if ((await git(['fetch', '--quiet', remote, b])).code !== 0) return envFail(r, 'fetch', now);
+    r.baseAt = p.at;
+    if ((await git(['fetch', '--quiet', '--no-recurse-submodules', remote, b])).code !== 0) return envFail(r, 'fetch', now);
     r.branch = await pickBranch(r.job);
     if (r.branch === b || r.branch === 'master' || r.branch === 'main') throw new Error(`refusing branch ${r.branch}`);
     mkdirSync(worktrees, { recursive: true });
     const dir = join(worktrees, r.branch);
-    const add = await git(['worktree', 'add', '--quiet', '--no-track', '-b', r.branch, dir, `${remote}/${b}`]);
+    r.hooks = await hooksFor();
+    let theirs;
+    try { theirs = await readsTheFolder(r); } catch (e) { note(`${r.job}: ${e.message}`); return envFail(r, 'fetch', now); }
+    if (theirs) { holdAll(`${r.job}: ${theirs}`); return envFail(r, 'worktree', now); }
+    const add = await git(['worktree', 'add', '--quiet', '--no-track', '-b', r.branch, dir, r.baseAt], { hooks: r.hooks });
     if (add.code !== 0) return envFail(r, 'worktree', now);
     r.dir = dir;
-    r.identity = await identity(dir);
-    const p = cache || await project(now);
+    r.git = gitOf(dir)?.own;
+    if (!r.git) return envFail(r, 'worktree', now);
+    const odd = await notTheServers(r);
+    if (odd) {
+      holdAll(`${r.job}: ${odd.twins ? `${remote}/${b} holds two files whose names differ by case alone (${odd.twins}), and this computer keeps one file for both, so ${NO_START}. Rename one of them on ${b}, ${AGAIN}`
+        : `the folder that was made for it does not hold what ${remote}/${b} holds (${odd}), so ${NO_START}. Something wrote into this project's .git: make a fresh clone of the project, and start the foreman there. If "git status" names that file there too, git itself changes it on this computer`}`);
+      r.dir = null;   // so nothing of it is committed or pushed, and the job goes back at once
+      return envFail(r, 'worktree', now);
+    }
+    r.identity = await identity(r);
     if (p.setup) {
       const s = await sh(p.setup, [], { cwd: dir, env, shell: true, timeout: 15 * MIN });
       if (s.code !== 0) return envFail(r, 'setup', now);
@@ -1134,27 +1829,36 @@ export function createForeman(opts) {
     r.jobFile = readJob(jobText);
     r.caps = jobCaps(r.jobFile, p.gate);
     // Asked again in the worktree (job wk1): the base's own settings files, as this worker would read them.
-    const w = payer(dir);
+    const w = payer(dir, r);
     if (!w.ok) { await sayPaid(w.problem); return envFail(r, 'the check of who pays', now); }
     r.login = w.login || '';
     // Claimed before another run passed the plan's limit, or while this folder was set up: it goes back, or its first request is one that
     // credits pay for.
     for (const x of live('running', 'killing')) await credits(x, now);
     if (creditsHold(now, r.login)) return envFail(r, 'the check of who pays', now);
+    // Job wg1: asked again in the job's own folder, whose settings files are the ones this worker reads; then the gate is tried there.
+    r.version = fence && real ? claudeVersion(workerEnv) : '';
+    let bare = unsafe(dir, p.gate, r.version);
+    if (!bare && fence && real) { bare = await tryGate({ dir, pluginDir, env: workerEnv, timeout: gateTryMs }); if (bare && !bare.includes(SLOW)) holdAll(bare); }
+    if (bare) { note(bare); return envFail(r, 'the check of its safety gate', now); }
+    if (fence) r.ceiling = ceilingOf(p.gate).dollars ?? JOB_DOLLARS;
     const node = p.plan.byId.get(r.job);
     const brief = briefOf(r, node, r.jobFile.packet);
     writeFileSync(join(dir, BRIEF_FILE), brief);
     r.outsideBefore = await outsideNow();
-    const argv = worker ? (Array.isArray(worker) ? worker : words(worker)) : claudeArgs({ turns: r.caps.turns, model: r.model });
+    const argv = worker ? (Array.isArray(worker) ? worker : words(worker)) : claudeArgs({ turns: r.caps.turns, model: r.model, pluginDir, dollars: r.ceiling, settings: fence ? join(state, SETTINGS_FILE) : '' });
     // What the worker is, for a foreman started again (job cl6b): its command line and the moment it was spawned (real
     // time), so its pid is never taken for another process's.
+    if (stopping) return envFail(r, 'its start during a stop', now);
     r.proc = { argv: argv.map(String), at: Date.now() };
     saveState();
+    const asked = JSON.stringify(await gateGit(r));
     let child;
     try {
-      child = spawnIt({ argv, cwd: dir, env: { ...workerEnv, ...r.identity, AISLE_JOB: r.job, AISLE_MACHINE: me }, input: brief });
+      child = spawnIt({ argv, cwd: dir, env: { ...workerEnv, ...r.identity, AISLE_JOB: r.job, AISLE_MACHINE: me, AISLE_GIT: asked }, input: brief });
     } catch { return envFail(r, 'spawn', now); }
     r.pid = child.pid;
+    r.spawnedAt = clock.now();
     r.state = 'running';
     r.changedAt = now;
     r.fp = null;
@@ -1169,11 +1873,12 @@ export function createForeman(opts) {
       const parts = rest.split('\n');
       rest = parts.pop();
       for (const line of parts) countLine(r, line);
+      guard(r);
       if (payByKey) return;
       // Job wk1: something else than the plan pays, and nobody chose that: ended now, not at the next tick.
       if (r.paid && r.state === 'running') kill(r, 'key', clock.now()).catch(() => { /* the next tick's caps end it */ });
     });
-    child.stderr?.on('data', (d) => { heard = Date.now(); r.outBytes += d.length; });
+    child.stderr?.on('data', (d) => { heard = Date.now(); r.outBytes += d.length; r.moan = lastLine(d) || r.moan; });
     exits.set(r, new Promise((done) => {
       const over = (code, signal) => { if (rest) countLine(r, rest); rest = ''; r.exited = true; r.exitCode = code; r.signal = signal; done(); };
       child.on('error', () => { r.exited = true; r.exitCode = r.exitCode ?? null; done(); });
@@ -1223,7 +1928,7 @@ export function createForeman(opts) {
     r.endedAt = now;
     r.killReal = Date.now();
     saveState();
-    await killPid(r);
+    await killPid(r, bareEnd(why));   // no gate or no sandbox: no time to finish what it is doing (job wg1)
   }
 
   /** Whether the worker has ended: its exit seen, or for an adopted one (no exit event reaches this foreman) its pid gone. */
@@ -1244,8 +1949,13 @@ export function createForeman(opts) {
       if (Date.now() - r.killReal >= KILL_GRACE_MS && (!r.hardKilled || r.left)) { r.hardKilled = true; await killPid(r, true); }
       return;
     }
+    // Job wg1: a worker whose gate nobody has seen, an adopted one or one that says nothing, does not run on.
+    if (fence && !r.gated && (r.adopted || (isReal(r) && now - (r.spawnedAt ?? r.startedAt) >= FIRST_LINE_MINUTES * MIN))) {
+      const lacks = unfenced(r) || (r.gated ? '' : 'gate');
+      if (lacks && (isReal(r) || r.init)) return kill(r, lacks, now);
+    }
     // A sign of life: the worktree or the worker's output changed since the last tick. The first look only sets the mark.
-    const fp = await fingerprint(r.dir);
+    const fp = await fingerprint(r);
     if (r.fp === null) { r.fp = fp; r.lastOut = r.outBytes; }
     else if (fp !== r.fp || r.outBytes !== r.lastOut) { r.fp = fp; r.lastOut = r.outBytes; r.changedAt = now; }
     // The gate's caps (cl4's foremanTick: turns per job, minutes per job); a deny ends the run.
@@ -1266,20 +1976,40 @@ export function createForeman(opts) {
       // Saving is driven from outside (revise.md T6): the worktree is committed every 10 minutes.
       // The foreman's own commit is not the worker's sign of life: the mark moves past it.
       await save(r, `${r.job}: saved from outside by the foreman (unfinished)`, '(unfinished)');
-      r.fp = await fingerprint(r.dir);
+      r.fp = await fingerprint(r);
     }
   }
 
   async function end(r, now) {
     r.state = 'ending';
     r.endedAt = r.endedAt ?? now;
+    if (r.gated) deadStarts = 0;
     // It ended by itself, with its result, while it was being ended: the job is done, and not given back to be done a second time.
     if (r.exitCode === 0 && r.result?.subtype === 'success' && !r.result.isError) r.ended = 'result';
-    if (!r.ended) r.ended = r.result ? (r.result.subtype === 'error_max_turns' ? 'turns' : 'result') : r.exitCode === 0 ? 'exit' : 'failed';
+    if (!r.ended) r.ended = r.result ? ({ error_max_turns: 'turns', error_max_budget_usd: 'money' }[r.result.subtype] ?? 'result') : r.exitCode === 0 ? 'exit' : 'failed';
+    // Job wg1: whatever its end was called, a worker that never showed its gate leaves nothing on a branch.
+    if (fence && (r.pid || r.exited) && !r.gated && (isReal(r) || r.init)) {
+      const said = Boolean(r.init || r.early || r.messages.size);
+      const lacks = unfenced(r);
+      if (lacks) r.ended = lacks;
+      else if (!r.gated && (said || bareEnd(r.ended))) r.ended = 'gate';
+      else if (!r.gated && !['stopped', 'lost'].includes(r.ended)) { r.envStep = 'the start of its worker'; r.ended = 'env'; }
+    }
+    if (bareEnd(r.ended)) {
+      const [, what, todo] = LACKS[r.ended];
+      holdAll(`${r.job}: its worker ${what}, so it was ended, nothing it wrote is committed or pushed, and ${NO_START}. Its folder is kept: ${r.dir}. ${todo}, then run the self-test and start the foreman again`);
+      // The self-test's pass is taken back, so that a foreman started again does not send the next job the same way.
+      if (isReal(r)) { try { keepSelfTest(state, { pass: false, why: `after it a worker ${what}` }); } catch { /* held in this foreman all the same */ } }
+    } else if (r.envStep === 'the start of its worker') {
+      const what = `${r.job}: Claude Code ended before its first line${r.moan ? ` ("${r.moan}")` : ''}`;
+      if (++deadStarts > 1) holdAll(`${what}, the second time in a row, so ${NO_START}. Repair that, ${AGAIN}`);
+      else note(`${what}: its job is given back, and the next one is tried`);
+    }
+    else if (fence && r.ceiling && r.pid && (isReal(r) || r.init)) price(r);
     if (r.ended === 'key') note(`${r.job}: ${r.paid || 'something else than the plan'} was paying for its worker, so it was ended and the job is given back`);
     // Its first line and its last can be read in one go: then it was over before it could be ended, and what paid is still said.
     else if (r.paid && !payByKey) note(`${r.job}: ${r.paid} was paying for its worker, which had ended by then`);
-    const back = r.ended === 'no-save' || r.ended === 'env' || r.ended === 'key';
+    const back = r.ended === 'no-save' || r.ended === 'env' || r.ended === 'key' || bareRun(r);
     saveState();
     if (r.dir && existsSync(r.dir)) {
       try { r.gateLog = gateLogCounts(readFileSync(join(r.dir, `${JOB_FILE}.log`), 'utf8')); } catch { r.gateLog = null; }
@@ -1290,8 +2020,8 @@ export function createForeman(opts) {
       // The runs JSON before any verdict (part2 §5c), committed on the branch with no arm (T3); the arm stays here. One that
       // cannot be written, or a release that fails, is said, and never keeps the work from its commit, its push and its last line.
       try { writeRuns(r); } catch (e) { note(`${r.job}: its numbers could not be written (${e?.code || e?.message})`); }
-      const killed = ['turns', 'time', 'no-save', 'stopped', 'lost', 'key'].includes(r.ended);
-      await save(r, killed ? `${r.job}: what was on disk when the foreman ended the run (${r.ended}, unfinished)` : `${r.job}: the run's numbers (${RUNS_DIR}/${r.job}-${r.try}.json)`, killed ? '(unfinished)' : '', { last: true });
+      const killed = ['turns', 'time', 'money', 'no-save', 'stopped', 'lost', 'key'].includes(r.ended);
+      if (!bareRun(r)) await save(r, killed ? `${r.job}: what was on disk when the foreman ended the run (${r.ended}, unfinished)` : `${r.job}: the run's numbers (${RUNS_DIR}/${r.job}-${r.try}.json)`, killed ? '(unfinished)' : '', { last: true });
       if (existsSync(join(r.dir, JOB_FILE))) {
         try { jobTool(r, ['release', '--machine', me, ...(back ? ['--back'] : []), ...(data ? ['--data', data] : [])]); } catch (e) { note(`${r.job}: not released in its folder (${e?.code || e?.message})`); }
       }
@@ -1302,6 +2032,24 @@ export function createForeman(opts) {
     r.pushFrom = now;
     r.pushTries = 0;
     await pushAndPost(r, now);
+  }
+
+  /**
+   * What a run cost, by its own answer (job wg1). An answer with no cost in it counts as the whole ceiling, and nothing new starts: a
+   * ceiling that cannot be counted is none. One that was ended before it could answer, or worked on after its last answer, counts as
+   * the whole ceiling, and no more.
+   */
+  function price(r) {
+    // Its answer went to a foreman that was gone by then.
+    const unread = !r.result && Boolean(r.adopted || r.ended === 'lost');
+    if (!unread && r.dollars > 0 && (!r.uncosted || r.dollars >= r.ceiling)) { if (r.dollars >= r.ceiling) note(`${r.job}: its worker's own answer says $${r.dollars.toFixed(2)}, and the ceiling of a run is $${r.ceiling} (line 13 of ${GATE_FILE})`); }
+    else if (unread || r.messages.size || (r.result && !r.priced)) {
+      if (unread) note(`${r.job}: it was at work while no foreman read what it cost, so it counts as the whole ceiling of $${r.ceiling}`);
+      r.unpriced = true;
+      r.dollars = r.ceiling;
+      if (r.uncosted === 'answer') holdAll(`${r.job}: its worker's answer names no cost, so it counts as the whole ceiling of $${r.ceiling} and ${NO_START}. Update Claude Code (claude update), ${AGAIN}`);
+    }
+    spent.set(r.batch, (spent.get(r.batch) || 0) + (r.dollars || 0));
   }
 
   function writeRuns(r) {
@@ -1315,11 +2063,29 @@ export function createForeman(opts) {
     } catch { /* the local copy is the keeper's later; the branch copy is written */ }
   }
 
+  /**
+   * Why a branch is not pushed, or '': something in its own commits looks like a secret, or nobody could look (job a11a). The gate looks at a commit
+   * before it is made; this looks at each one as it is, before it leaves this computer. One by one: what a later one takes away goes out too.
+   */
+  async function carries(r) {
+    const all = await git(['log', '-p', '-c', '--format=', '--no-show-signature', ...SCAN_DIFF.slice(1), `refs/heads/${r.branch}`, '--not', r.baseAt || `${remote}/${r.base}`, '--']);
+    if (all.code === 0 && !diffSecretHits(all.out)) return '';
+    const see = `"git log -p ${remote}/${r.base}..${r.branch}"`;
+    return all.code ? `its commits could not be looked through for secrets, so it stays on this computer alone. Look yourself (${see}), then push it by hand`
+      : `something in its commits looks like a secret, so it stays on this computer alone. See ${see}; if it is none, push the branch by hand`;
+  }
+
   async function pushAndPost(r, now) {
     let pushed = false;
-    const tree = Boolean(r.branch && r.dir && existsSync(r.dir) && r.branch !== r.base);
+    const mine = Boolean(!bareRun(r) && r.branch && r.dir && existsSync(r.dir) && r.branch !== r.base), stays = mine && fence && real ? await carries(r) : '';
+    if (stays) note(`${r.job}: the branch ${r.branch} is not pushed: ${stays}`);
+    const tree = mine && !stays;
     if (tree) {
-      const p = await git(['push', '--quiet', remote, `refs/heads/${r.branch}:refs/heads/${r.branch}`], r.dir);
+      // From the project's own checkout, with its list of files: a program that takes part in it (a pre-push hook) finds the owner's files there as
+      // they are, not the worker's. Of another program's worker from the job's folder, as ever. The branch alone: no tag of a worker goes with it, and
+      // no push goes into a folder with a git of its own.
+      const args = ['push', '--quiet', '--no-follow-tags', '--recurse-submodules=no', remote, `refs/heads/${r.branch}:refs/heads/${r.branch}`];
+      const p = fence && real ? await git(args, { hooks: r.hooks, index: true }) : await gitIn(r, args);
       pushed = p.code === 0;
     }
     r.pushTries++;
@@ -1330,15 +2096,17 @@ export function createForeman(opts) {
       r.nextPushAt = now + PUSH_RETRY_MINUTES * MIN;
       return;
     }
-    const c = r.dir ? await git(['rev-parse', '--short=8', 'HEAD'], r.dir) : { out: '' };
+    const c = r.dir ? await gitIn(r, ['rev-parse', '--short=8', 'HEAD']) : { out: '' };
     const commit = c.out.trim() || 'none';
     // The line is kept with the run's "done" before it is posted (job cl6b): a foreman stopped between the two posts it
     // at its next start, and one stopped after posts nothing more, since the outbox has it.
     r.doneLine = r.ended === 'no-save' ? `Stalled: ${r.job} ${me} ${minutes} min no save`
       : r.ended === 'env' ? `Stalled: ${r.job} ${me} ${minutes} min ${r.envStep} failed`
         // The room's lines hold no bracket and no slash (foreman-outbox.mjs LINE_FORM): the key's name stays on this screen.
+        : bareEnd(r.ended) ? `Stalled: ${r.job} ${me} ${minutes} min ended as ${LACKS[r.ended][0]}`
+        : bareRun(r) ? `Stalled: ${r.job} ${me} ${minutes} min ended ${r.ended} before its safety gate was seen`
         : r.ended === 'key' ? `Stalled: ${r.job} ${me} ${minutes} min ended as ${String(r.paid || 'something else than the plan').replace(/ \(.*$/, '')} was paying`
-          : `Done: ${r.job} ${commit} branch ${r.branch} ${minutes} min ended ${r.ended}${r.unsaved ? (r.savedPart ? ' saved in part' : ' saved no') : ''}${pushed ? '' : ' pushed no'}${r.paid && !payByKey ? ` paid by ${r.paid.replace(/ \(.*$/, '')}` : ''}`;
+          : `Done: ${r.job} ${commit} branch ${r.branch} ${minutes} min ended ${r.ended}${r.unsaved ? (r.savedPart ? ' saved in part' : ' saved no') : ''}${pushed ? '' : ' pushed no'}${r.ended === 'result' && !r.unpriced && r.dollars >= r.ceiling ? ' over its ceiling' : ''}${r.paid && !payByKey ? ` paid by ${r.paid.replace(/ \(.*$/, '')}` : ''}`;
     r.state = 'done';
     saveState();
     await say(r);
@@ -1431,10 +2199,10 @@ export function createForeman(opts) {
 
 // ---- 5. The command ---------------------------------------------------------------------------------------------------
 
-const USAGE = 'node plugins/aisle/scripts/foreman.mjs --machine M [--room FILE] [--outbox FILE] [--slots N] [--owner NAME] [--self] [--hours N] [--repo DIR] [--tools DIR] [--worktrees DIR] [--remote R] [--base B] [--setup "<cmd>"] [--worker "<cmd>"] [--data DIR] [--state DIR] [--project P] [--room-name R] [--tick S] [--pay-by-key] [--dry-run]';
+const USAGE = 'node plugins/aisle/scripts/foreman.mjs --machine M [--room FILE] [--outbox FILE] [--slots N] [--owner NAME] [--self] [--hours N] [--repo DIR] [--tools DIR] [--worktrees DIR] [--remote R] [--base B] [--setup "<cmd>"] [--worker "<cmd>"] [--data DIR] [--state DIR] [--project P] [--room-name R] [--tick S] [--pay-by-key] [--dry-run]\n       node plugins/aisle/scripts/foreman.mjs --machine M --self-test   (once for each version of Claude Code: no worker starts before it passed)';
 
 export function readArgs(argv) {
-  const out = { machine: '', roomFile: '', outbox: '', slots: 3, owner: '', self: false, hours: null, repo: '', tools: '', worktrees: '', remote: 'origin', base: '', setup: null, worker: '', data: '', state: '', project: '', roomName: '', tick: TICK_SECONDS, dry: false, payByKey: false };
+  const out = { machine: '', roomFile: '', outbox: '', slots: 3, owner: '', self: false, hours: null, repo: '', tools: '', worktrees: '', remote: 'origin', base: '', setup: null, worker: '', data: '', state: '', project: '', roomName: '', tick: TICK_SECONDS, dry: false, payByKey: false, selfTest: false };
   const VALUE = { '--machine': 'machine', '--room': 'roomFile', '--outbox': 'outbox', '--owner': 'owner', '--repo': 'repo', '--tools': 'tools', '--worktrees': 'worktrees', '--remote': 'remote', '--base': 'base', '--setup': 'setup', '--worker': 'worker', '--data': 'data', '--state': 'state', '--project': 'project', '--room-name': 'roomName' };
   try {
     for (let i = 0; i < argv.length; i++) {
@@ -1444,6 +2212,7 @@ export function readArgs(argv) {
       if (VALUE[a]) out[VALUE[a]] = next();
       else if (a === '--self') out.self = true;
       else if (a === '--dry-run') out.dry = true;
+      else if (a === '--self-test') out.selfTest = true;
       else if (a === PAY_BY_KEY) out.payByKey = true;
       else if (a === '--slots') { const v = next(); out.slots = Number(v); if (!/^\d{1,2}$/.test(v) || out.slots < 1) throw new Error(`--slots is a whole number from 1, not "${v.slice(0, 20)}"`); }
       else if (a === '--hours') { const v = next(); out.hours = Number(v); if (!/^\d{1,4}(?:\.\d{1,2})?$/.test(v) || !(out.hours > 0)) throw new Error(`--hours is a number above 0, not "${v.slice(0, 20)}"`); }
@@ -1454,9 +2223,13 @@ export function readArgs(argv) {
   if (!out.machine) return { error: '--machine M is needed: the name this machine posts in its Claim: lines' };
   if (!MACHINE.test(out.machine)) return { error: `--machine is letters, digits, ".", "_" and "-", at most 32, not "${out.machine.slice(0, 40)}"` };
   if (out.hours !== null && !out.self) return { error: '--hours goes with --self' };
-  if (!out.owner && !out.self) return { error: 'name --owner NAME (whose Send: lines start jobs) or --self, or both' };
+  if (out.selfTest && (out.worker || out.dry)) return { error: '--self-test goes without --worker and --dry-run: it tries Claude Code itself' };
+  if (!out.owner && !out.self && !out.selfTest) return { error: 'name --owner NAME (whose Send: lines start jobs) or --self, or both' };
   return out;
 }
+
+/** A command that starts Claude Code: by its name anywhere in it (through npx, a shell, another program), or by its package's. */
+const NAMES_CLAUDE = /(?:^|[\s"'\\/=;&|(])claude(?:\.(?:exe|cmd|bat|ps1|js|mjs|cjs))?(?=$|[\s"'@;&|)])|claude-code/i;
 
 function findRepo(from) {
   let dir = resolve(from);
@@ -1541,7 +2314,7 @@ export async function takeLock(machine, dir = tmpdir(), { procInfo: procOf = pro
   throw Number.isInteger(now) && now > 0 ? held(now) : new Error(`the foreman lock ${lock} changed while it was taken: start again`);
 }
 
-export async function main(argv = process.argv.slice(2), { env = process.env, out = (t) => process.stdout.write(`${t}\n`), err = (t) => process.stderr.write(`${t}\n`), platform = process.platform } = {}) {
+export async function main(argv = process.argv.slice(2), { env = process.env, out = (t) => process.stdout.write(`${t}\n`), err = (t) => process.stderr.write(`${t}\n`), platform = process.platform, claudeVersion = claudeVersionOf, whoPays: askWhoPays = whoPays, spawn: spawnIt = spawnWorker } = {}) {
   const a = readArgs(argv);
   if (a.help) { out(USAGE); return 0; }
   if (a.error) { err(`foreman: ${a.error}\n${USAGE}`); return 2; }
@@ -1549,16 +2322,33 @@ export async function main(argv = process.argv.slice(2), { env = process.env, ou
   try {
     const repo = a.repo ? resolve(a.repo) : findRepo(process.cwd());
     if (!repo) throw new Error(`no ${PLAN_FILE} here or in any folder above: run it in the project's clone, or give --repo`);
+    // Job wg1: under --worker Claude Code would run with none of the foreman's own settings for it: no gate, no ceiling.
+    if (NAMES_CLAUDE.test(a.worker)) throw new Error(`--worker names Claude Code itself, which would run without its safety gate and its ceiling, so ${NO_START}. Leave --worker out: the foreman starts Claude Code by itself`);
     if (!a.worker && !a.dry) {
       const w = wallProblem(platform === process.platform ? wallFacts({ platform, env }) : { platform });
       if (w) throw new Error(w);
       // Job wk1: a foreman whose workers would be billed by use does not start, unless that was chosen.
-      const pays = a.payByKey ? { ok: true } : whoPays({ cwd: repo, ...planEnv(env) });
+      const pays = a.payByKey ? { ok: true } : askWhoPays({ cwd: repo, ...planEnv(env) });
       // What an earlier foreman left is taken over all the same: refused here, its workers ran on with no cap, no save from
       // outside and no push. Nothing new starts, since every claim asks who pays again (the outside reader of 0.3.43).
-      const left = pays.ok ? 0 : leftRuns(a.state ? resolve(a.state) : stateDirOf(repo, a.machine), a.machine);
+      const state = a.state ? resolve(a.state) : stateDirOf(repo, a.machine);
+      if (a.selfTest) {
+        if (!pays.ok) throw new Error(pays.problem);
+        const version = claudeVersion(env), bare = version ? gateProblem({ dir: repo, env }) || openProblem({ dir: repo, env }) : selfTestProblem({ state, machine: a.machine, version });
+        if (bare) throw new Error(bare);
+        out(`foreman: the self-test runs one worker on Haiku with Claude Code ${version}, for at most ${SELF_TEST_MINUTES} minutes and $${SELF_TEST_DOLLARS}`);
+        const r = await selfTest({ repo, state, worktrees: a.worktrees || undefined, env: a.payByKey ? env : planEnv(env).env, version, spawn: spawnIt, payByKey: a.payByKey });
+        if (!r.pass) throw new Error(`the self-test did not pass: ${r.why}. ${remedyOf(r.why)}. ${NO_START[0].toUpperCase()}${NO_START.slice(1)} on this computer until it does`);
+        out(`foreman: the self-test passed with Claude Code ${version}: the sandbox stopped a write outside the worker's folder, and cmd.exe and powershell.exe did not start, so workers may start`);
+        return 0;
+      }
+      const bare = pays.ok ? fenceProblem({ dir: repo, state, machine: a.machine, version: claudeVersion(env), env, more: a.state ? ` --state "${state}"` : '' }) : '';
+      const left = pays.ok && !bare ? 0 : leftRuns(state, a.machine);
       if (!pays.ok && !left) throw new Error(pays.problem);
-      if (!pays.ok) takesOver = `foreman: ${pays.problem}. An earlier foreman left work that is not over (${left} run${left > 1 ? 's' : ''}): it is taken over, and nothing new starts. A worker of it that still runs may be paid the same way: two stops here end it`;
+      if (bare && !left) throw new Error(bare);
+      const taken = `An earlier foreman left work that is not over (${left} run${left > 1 ? 's' : ''}): it is taken over, and nothing new starts.`;
+      if (!pays.ok) takesOver = `foreman: ${pays.problem}. ${taken} A worker of it that still runs may be paid the same way: two stops here end it`;
+      else if (bare) takesOver = `foreman: ${bare}. ${taken}`;
       if (a.payByKey) out(`foreman: ${PAY_BY_KEY}: workers may be billed by use, by whatever key or provider this computer has set`);
     }
     const tools = await loadTools(a.tools ? resolve(a.tools) : repo);
@@ -1566,7 +2356,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, ou
     const roomFile = a.roomFile ? resolve(a.roomFile) : join(state, 'room.json');
     const outbox = a.outbox ? resolve(a.outbox) : join(state, 'outbox.jsonl');
     const room = fileRoom({ roomFile, outbox, roomMessages: tools.job.roomMessages, print: out });
-    const f = createForeman({ machine: a.machine, repo, room, tools, slots: a.slots, remote: a.remote, base: a.base || null, owner: a.owner, self: a.self, hours: a.hours, setup: a.setup, worker: a.worker || null, data: a.data, state, worktrees: a.worktrees || null, projectName: a.project, roomName: a.roomName, tickSeconds: a.tick, log: (t) => out(`foreman: ${t}`), env, payByKey: a.payByKey });
+    const f = createForeman({ machine: a.machine, repo, room, tools, slots: a.slots, remote: a.remote, base: a.base || null, owner: a.owner, self: a.self, hours: a.hours, setup: a.setup, worker: a.worker || null, data: a.data, state, worktrees: a.worktrees || null, projectName: a.project, roomName: a.roomName, tickSeconds: a.tick, log: (t) => out(`foreman: ${t}`), env, payByKey: a.payByKey, fence: true, claudeVersion, spawn: spawnIt, whoPays: askWhoPays });
     if (a.dry) {
       const picked = await f.dryRun();
       out(picked.length ? picked.map((c) => `would claim: ${c.id} (${c.source}${c.chain === 'once' ? ', chain once' : ''})`).join('\n') : 'would claim: none');
@@ -1595,4 +2385,6 @@ export async function main(argv = process.argv.slice(2), { env = process.env, ou
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = await main();
+// Started as the program, not imported: by the real path, in any case (hooks/sleep.mjs says why).
+const realPath = (p) => { let r; try { r = realpathSync(p); } catch { r = resolve(p); } return process.platform === 'win32' ? r.toLowerCase() : r; };
+if (process.argv[1] && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url))) process.exitCode = await main();

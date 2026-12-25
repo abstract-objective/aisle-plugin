@@ -95,6 +95,65 @@ export function gapReport(plan, map = COMPANY_MAP) {
 // The areas a project needs now and has no job for: what read_plan, the plan page and bring-project name.
 export const missingNow = (report) => report.filter((r) => r.verdict === 'missing' && r.when === 'now');
 
+// ---- Ask well (branch ask-well): a goal's five lines, who a project is for, and a plan that is small.
+//
+// The five lines under a goal, in aisle/GOAL.md and in the fuller goal a room gets: `label` as the line begins, `says` what a goal
+// leaves out without it, in plain words.
+export const GOAL_FIVE = Object.freeze([
+  { label: 'For', says: 'who it is for' },
+  { label: 'Does', says: 'what it does' },
+  { label: 'Works when', says: 'how one knows it works' },
+  { label: 'Never', says: 'what must never happen' },
+  { label: 'By', says: 'by when' },
+]);
+// A goal's text → { For, Does, 'Works when', Never, By }, '' for a line it does not have. A list mark and bold are let be.
+export function goalFive(text) {
+  const out = Object.fromEntries(GOAL_FIVE.map((g) => [g.label, '']));
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim().replace(/^[-*+]\s+/, '').replace(/\*\*|__|`/g, '');
+    const hit = GOAL_FIVE.find((g) => line.toLowerCase().startsWith(`${g.label.toLowerCase()}:`));
+    if (hit && !out[hit.label]) out[hit.label] = line.slice(hit.label.length + 1).trim();
+  }
+  return out;
+}
+// What a goal's text leaves out of the five, in their order.
+export const goalLacks = (text) => { const five = goalFive(text); return GOAL_FIVE.filter((g) => !five[g.label]); };
+
+// Who a project is for, by the first words of the goal's For line, or of `for:` on the plan's Owner line: 'me', 'known', 'anyone', or
+// '' when neither says it.
+const whoOf = (words) => {
+  const w = String(words ?? '').trim();
+  return /^only me\b/i.test(w) ? 'me' : /^people I know\b/i.test(w) ? 'known' : /^anyone\b/i.test(w) ? 'anyone' : '';
+};
+export const goalWho = (text) => whoOf(goalFive(text).For);
+export const planWho = (plan) => {
+  const owner = (plan?.nodes || []).find((n) => n.kind === 'Owner');
+  return whoOf((owner?.extra || []).map((x) => /^for\s*:\s*(.*)$/i.exec(x)?.[1]).find(Boolean));
+};
+
+// A small plan: at most SMALL_JOBS jobs, and its open ones each say their hours, which add up to SMALL_HOURS at most (a few days of
+// AI work). A plan with a job that does not say its hours is not called small: nothing about it is guessed. In one for anyone the
+// finished jobs count too, hours and all: few open jobs there can mean a thing that people use already (a project brought in, whose
+// finished jobs say no hours), while a small wish stays small as its jobs get done. A step that only its owner can take (type wall:
+// what needs-first writes, an account, a paper) is none of the plan's work, so asking for it early makes no small plan big.
+export const SMALL_JOBS = 15;
+export const SMALL_HOURS = 24;
+export function smallPlan(plan, { who = planWho(plan) } = {}) {
+  const jobs = (plan?.nodes || []).filter((n) => n.kind === 'Job' && n.type !== 'wall' && !n.closed && !shelved(n));
+  const counted = who === 'anyone' ? jobs : jobs.filter((n) => n.status !== 'done');
+  return jobs.length > 0 && jobs.length <= SMALL_JOBS && counted.every((n) => n.hours) && counted.reduce((sum, n) => sum + n.hours.hi, 0) <= SMALL_HOURS;
+}
+
+// The missing now-areas THIS project needs now. The map is a software company's, and most projects are none: a small plan, and a thing
+// for its owner alone, need no area of it; one for people its owner knows needs only the ones below; one for anyone, and a plan that
+// does not say who it is for, need them all.
+export const KNOWN_NEEDS = Object.freeze(['P6', 'C1', 'L2']); // how to use it, a way to ask for help, who may see their data
+export function neededNow(plan, { who = planWho(plan) } = {}) {
+  if (smallPlan(plan, { who }) || who === 'me') return [];
+  const missing = missingNow(gapReport(plan));
+  return who === 'known' ? missing.filter((r) => KNOWN_NEEDS.includes(r.id)) : missing;
+}
+
 // The map in plain words for people: aisle/COMPANY-MAP.md is this text (a test holds the two equal).
 export function mapText(map = COMPANY_MAP) {
   const cell = (s) => String(s ?? '').replace(/\|/g, '\\|');
@@ -119,8 +178,8 @@ export function mapText(map = COMPANY_MAP) {
   return `${out.join('\n')}\n`;
 }
 
-// The line read_plan's head carries (planReport's `gaps`): the missing now-areas of a parsed plan, or ''.
-export const planGaps = (plan) => gapLine(gapReport(plan));
+// The line read_plan's head and the plan page carry (planReport's `gaps`): the missing areas this plan needs now, or ''.
+export const planGaps = (plan) => gapLine(neededNow(plan));
 
 export const GAP_LINE_MAX = 300;
 export const GAP_HEAD = 'Missing for now (company map): ';

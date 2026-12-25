@@ -542,20 +542,31 @@ export function gitNamesNpmrc(command, cmds) {
  * engine/aisle/secrets.mjs, which the overseer runs before it merges (closed there); a count for the secrets rule's
  * state.scan when the project has no scan of its own (cl4a/wishes.md 2). An .npmrc counts by its added lines, not its
  * name: a project's often sets only registry= or engine-strict=, and one line in a token form (NPMRC_TOKEN) is a secret,
- * unless its value is only an environment reference (NPMRC_ENV).
+ * unless its value is only an environment reference (NPMRC_ENV). A name with a letter outside ASCII in it stands in quotes. Of a file that only
+ * moved, and of one that git takes for a binary file (a .pfx, or what .gitattributes calls so), there is its name alone: in the second case
+ * an .npmrc counts too, as nobody saw its lines.
  */
 export function diffSecretHits(diff) {
   let hits = 0;
-  let npmrc = false;
+  let npmrc = false, counted = '';
   for (const line of String(diff ?? '').split(/\r?\n/)) {
-    if (line.startsWith('diff --git ')) { npmrc = false; continue; }
-    const file = /^\+\+\+ b\/(.+)$/.exec(line);
+    if (line.startsWith('diff --git ')) { npmrc = false; counted = ''; continue; }
+    const hidden = /^Binary files .+ and "?b\/(.+?)"? differ$/.exec(line), file = hidden ?? /^\+\+\+ "?b\/(.+?)"?\s*$/.exec(line) ?? /^(?:rename|copy) to "?(.+?)"?$/.exec(line);
     if (file) {
-      npmrc = NPMRC.test(file[1].trim().split('/').pop());
-      if (!npmrc && secretFileKind(file[1].trim())) hits++;
+      const name = file[1].trim();
+      npmrc = NPMRC.test(name.split('/').pop());
+      if (name !== counted && (!npmrc || hidden) && secretFileKind(name)) { hits++; counted = name; }
       continue;
     }
     if (line.startsWith('+') && !line.startsWith('+++') && (KEY_SHAPE.test(line) || (npmrc && NPMRC_TOKEN.test(line.slice(1)) && !NPMRC_ENV.test(line.slice(1))))) hits++;
   }
   return hits;
 }
+
+/**
+ * The diff that every scan for secrets reads: the gate's (gate.mjs), the foreman's before it commits, and the acting guard's (acting.mjs, by
+ * its copy in acting-shell.mjs). Its names stand in it the same way whatever the owner's settings for git say (other letters before them, or
+ * none), and no program shows a file in its own way (`textconv`) or looks into a folder that has a git of its own, whose settings are the
+ * worker's.
+ */
+export const SCAN_DIFF = Object.freeze(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--submodule=short', '--ignore-submodules=dirty', '--src-prefix=a/', '--dst-prefix=b/']);

@@ -1768,11 +1768,15 @@ chosen() {
 REPORT_MOST=400000
 # The bytes of SL, into BYTES: a letter may be more than one.
 bytes_of() { local LC_ALL=C; BYTES=${#SL}; }
+# SL cut to REPORT_MOST bytes, after a whole line: one list alone can be longer (512 paths of 800 bytes), and was refused with
+# every other list of its computer, once an hour (job lt1). The room hears of the paths that fit.
+cut_list() { local LC_ALL=C; SL="${SL:0:$REPORT_MOST}"; SL="${SL%"$NL"*}"; BYTES=${#SL}; }
 
 # One report to the room, for every worktree: in full when the room may not have its list, else its
 # hash alone. Sets NEED to the worktrees the room asks for in full, and LATER to how many lists this report
-# left for the next one (REPORT_MOST): the room keeps what it knew of those. The room's answer is kept as it
-# came, but for when each was last reported, which changes at every pass.
+# left for the next one (REPORT_MOST): until that comes the room tells nobody of those, and keeps only since when
+# each path is on its list. The room's answer is kept as it came, but for when each was last reported, which changes
+# at every pass.
 report() {
   local wt hash head gd sent code etag='' line rest who other since ids role='' mode='' ver='' at='' n=0 answer send q stops full=0 later=0
   NEED=''
@@ -1819,6 +1823,7 @@ report() {
     else
       slurp "$c/w/$wt$q"
       bytes_of
+      [ "$BYTES" -gt "$REPORT_MOST" ] && cut_list
       if [ "$full" -gt 0 ] && [ $((full + BYTES)) -gt "$REPORT_MOST" ]; then n=$((n - 1)); later=$((later + 1)); continue; fi
       full=$((full + BYTES + 1))
       printf 'w%s%s%s%s%sfull%s' "$TAB" "$wt" "$TAB" "$hash" "$TAB" "$NL" >> "$TMP/report"
@@ -3689,7 +3694,7 @@ fi
 # more than a week, at its own next reply: it then listened without a name, and its person's other computers never woke it
 # again until somebody typed in it (mission bugs, 2026-12-23).
 # A chat that has none starts no program for it, nor one whose notes were dated today ("said-dated-<chat>" holds the day).
-own_notes() { local f v='' had=(); notes_due=$(( SECONDS + 86400 )); stamp; [ -f "$DATA/said-dated-$sid" ] && { IFS= read -r v < "$DATA/said-dated-$sid" || :; }; [ "$v" = "$DAY" ] && return 0; for f in pc named servers after pid; do [ -f "$DATA/$f-$sid" ] && had+=("$DATA/$f-$sid"); done; [ ${#had[@]} -eq 0 ] || { touch -c "${had[@]}"; keep "$DATA/said-dated-$sid" "$DAY"; } 2>/dev/null; }
+own_notes() { local f v='' had=(); notes_due=$(( SECONDS + 86400 )); stamp; [ -f "$DATA/said-dated-$sid" ] && { IFS= read -r v < "$DATA/said-dated-$sid" || :; }; [ "$v" = "$DAY" ] && return 0; for f in pc named got servers after pid; do [ -f "$DATA/$f-$sid" ] && had+=("$DATA/$f-$sid"); done; [ ${#had[@]} -eq 0 ] || { touch -c "${had[@]}"; keep "$DATA/said-dated-$sid" "$DAY"; } 2>/dev/null; }
 own_notes
 
 # Notes from 0.1.0 are left alone: chats started before an update keep running the old copy until they
@@ -3697,7 +3702,7 @@ own_notes
 # A week-old session's notes are of no use to anyone. A copy passed over 10 minutes ago is checked again
 # (see ready). One find for all of it, as each program costs 50 to 200 ms in Git Bash. "tmp.*" is what a listener of 0.3.42
 # kept of the room's answers, left there when it was killed.
-find "$DATA" -maxdepth 1 -type f '(' '(' -name 'after-*' -o -name 'said-*' -o -name 'pid-*' -o -name 'handover-*' -o -name 'person-*' -o -name 'before-*' -o -name 'news-*' -o -name 'tmp.*' -o -name 'servers-*' -o -name 'pc-*' -o -name 'named-*' ')' -mtime +7 -o -name 'handover-no-*' -mmin +10 ')' -delete 2>/dev/null
+find "$DATA" -maxdepth 1 -type f '(' '(' -name 'after-*' -o -name 'said-*' -o -name 'pid-*' -o -name 'handover-*' -o -name 'person-*' -o -name 'before-*' -o -name 'news-*' -o -name 'tmp.*' -o -name 'got-*' -o -name 'servers-*' -o -name 'pc-*' -o -name 'named-*' ')' -mtime +7 -o -name 'handover-no-*' -mmin +10 ')' -delete 2>/dev/null
 forget_stale
 forget_old_records
 

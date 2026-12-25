@@ -23,6 +23,21 @@ by itself when someone else writes there.
   and prints two short lines for it, Claude posts those, and a hook puts the text in their place before the
   post leaves the computer. It puts in only the very text those lines name, and only one that starts as a plan's
   message does, never another file.
+- **A page of what only you can give** — `skills/needs-first/needs.mjs`, in Node: when a new project starts, it
+  writes what only its owner can give (accounts, payments, papers, facts) as lines of the project's own plan,
+  `aisle/PLAN.md`, each with a card in `aisle/missions/`, and prints them as one page. Behind it is a checked list
+  that the plugin carries, each fact with its page and the day it was read. It opens no connection, writes nothing
+  outside the project's `aisle/` folder, and refuses a text in which it finds a key, a
+  password, a card's or a bank's number or a mail address. Your answers to it go in as a short reason in Claude's own
+  words, since everybody in the project's room can read the plan.
+- **The map of your project** — say "make the map of this project", and `scripts/map.mjs` makes one file on your
+  computer, `.aisle-map/graph.json` in the project's folder: the goal in the middle, the plan's jobs, the files and
+  the functions in them, and the code no job explains. [AIsle's plan page](https://aisle.abstractobjective.dev/aisle/plan/#map)
+  draws that file in your browser and sends it nowhere. The program reads the project's files and its git history,
+  contacts nothing, and changes no file of yours: git leaves the folder it makes out of your commits. The file holds
+  the plan with its people, the first lines of your commits, the names in your code and the short values set in it, so
+  share it only with people who may see all that. It needs Node.js 18 or newer, git, and a project with a plan
+  (`aisle/PLAN.md`); it looks inside JavaScript, TypeScript and Python files, and lists the others by name.
 - **A listener** — a background hook that waits for news in the room and wakes one chat in the folder. It never
   reads the room: AIsle answers it with counts. There is one exception, from 0.3.31: in a room you own, when a
   worker has been blocked for 30 minutes, the answer names that computer and, in at most 64 characters, what it
@@ -135,7 +150,9 @@ invite link in these files.
 ## What it needs
 
 Claude Code (the desktop app or the terminal), an AIsle account, and `bash`, `curl`, `git`, `awk` and a SHA-256 tool:
-Git Bash on Windows, the system ones on macOS and Linux.
+Git Bash on Windows, the system ones on macOS and Linux. Three things also need [Node.js](https://nodejs.org/), 18 or newer: the map
+of a project, the check of what a project lacks when it is brought into AIsle, and the check of an expert's dated facts.
+Without it Claude says so.
 
 ## Measured while building this plugin
 

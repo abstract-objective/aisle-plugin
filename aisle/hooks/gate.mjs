@@ -274,9 +274,12 @@ export function placePath(path, { root = '', cwd = '' } = {}) {
  * inOwns, with Windows paths compared without case, and never a path in .git (job bh6): an owns glob that matches .git
  * (".gi?/**", "{.git,docs}/**", "**\/config", a folder holding a nested repo) gives no write there. inOwns stays the
  * overseer's verbatim copy (the pins test in test/gate.test.mjs), so the deny sits here, where every owns check passes,
- * as the overseer's sits in its scope check (oversee.mjs scopeResult, job bh9).
+ * as the overseer's sits in its scope check (oversee.mjs scopeResult, job bh9). Read as it is written first: in lower case
+ * alone a class turns into another one, and a helper that owns "docs/[!A-Z]*.md" was refused its own docs/guide.md (job lt1).
  */
-const owned = (rel, paths, windows) => !inGitDir(rel) && (windows ? inOwns(rel.toLowerCase(), paths.map((x) => x.toLowerCase())) : inOwns(rel, paths));
+const owned = (rel, paths, windows) => !inGitDir(rel) && (inOwns(rel, paths) || (windows && inOwns(lowPath(rel), paths.map(lowPath))));
+/** Lower case with one small letter for the Greek capital sigma, which has two, by the letter behind it (engine/aisle/sendable.mjs lower). */
+const lowPath = (s) => s.toLowerCase().replace(/\u03c2/g, '\u03c3');
 /** The path a file tool names. */
 const toolPath = (event) => event?.tool_input?.file_path ?? event?.tool_input?.notebook_path ?? event?.tool_input?.path ?? '';
 /** The project's root: the folder that holds .aisle-job, else the hook's cwd. */
@@ -1077,23 +1080,34 @@ export function gitNamesNpmrc(command, cmds) {
  * engine/aisle/secrets.mjs, which the overseer runs before it merges (closed there); a count for the secrets rule's
  * state.scan when the project has no scan of its own (cl4a/wishes.md 2). An .npmrc counts by its added lines, not its
  * name: a project's often sets only registry= or engine-strict=, and one line in a token form (NPMRC_TOKEN) is a secret,
- * unless its value is only an environment reference (NPMRC_ENV).
+ * unless its value is only an environment reference (NPMRC_ENV). A name with a letter outside ASCII in it stands in quotes. Of a file that only
+ * moved, and of one that git takes for a binary file (a .pfx, or what .gitattributes calls so), there is its name alone: in the second case
+ * an .npmrc counts too, as nobody saw its lines.
  */
 export function diffSecretHits(diff) {
   let hits = 0;
-  let npmrc = false;
+  let npmrc = false, counted = '';
   for (const line of String(diff ?? '').split(/\r?\n/)) {
-    if (line.startsWith('diff --git ')) { npmrc = false; continue; }
-    const file = /^\+\+\+ b\/(.+)$/.exec(line);
+    if (line.startsWith('diff --git ')) { npmrc = false; counted = ''; continue; }
+    const hidden = /^Binary files .+ and "?b\/(.+?)"? differ$/.exec(line), file = hidden ?? /^\+\+\+ "?b\/(.+?)"?\s*$/.exec(line) ?? /^(?:rename|copy) to "?(.+?)"?$/.exec(line);
     if (file) {
-      npmrc = NPMRC.test(file[1].trim().split('/').pop());
-      if (!npmrc && secretFileKind(file[1].trim())) hits++;
+      const name = file[1].trim();
+      npmrc = NPMRC.test(name.split('/').pop());
+      if (name !== counted && (!npmrc || hidden) && secretFileKind(name)) { hits++; counted = name; }
       continue;
     }
     if (line.startsWith('+') && !line.startsWith('+++') && (KEY_SHAPE.test(line) || (npmrc && NPMRC_TOKEN.test(line.slice(1)) && !NPMRC_ENV.test(line.slice(1))))) hits++;
   }
   return hits;
 }
+
+/**
+ * The diff that every scan for secrets reads: the gate's (gate.mjs), the foreman's before it commits, and the acting guard's (acting.mjs, by
+ * its copy in acting-shell.mjs). Its names stand in it the same way whatever the owner's settings for git say (other letters before them, or
+ * none), and no program shows a file in its own way (`textconv`) or looks into a folder that has a git of its own, whose settings are the
+ * worker's.
+ */
+export const SCAN_DIFF = Object.freeze(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--submodule=short', '--ignore-submodules=dirty', '--src-prefix=a/', '--dst-prefix=b/']);
 
 /**
  * The rules, in aisle/GATE.md's order. Each: key, name (in the refusal), gateName (its GATE.md name), line (its line in
@@ -1220,13 +1234,14 @@ export const RULES = Object.freeze([
       if (at.rel === 'RESUME.md') return ALLOW;
       const s = job.scope;
       if (!s.set) throw new Error(`job ${id} has no owns on its plan line, so the gate cannot scope it`);
-      if (owned(at.rel, s.paths, at.windows)) return ALLOW;
+      const rel = typeof state.onDisk === 'string' ? state.onDisk : at.rel;   // "docs/readme.md" may open the README.md that stands there
+      if (owned(rel, s.paths, at.windows)) return ALLOW;
       if (s.mission) {
         if (!Array.isArray(state.missionOwns)) throw new Error(`job ${id}'s owns are in its mission file, which was not read`);
-        if (owned(at.rel, state.missionOwns, at.windows)) return ALLOW;
+        if (owned(rel, state.missionOwns, at.windows)) return ALLOW;
       }
       const extra = s.mission ? state.missionOwns : [];
-      return say(`${onlyPath(at.rel, full)} is not in job ${id}'s owns`, cut(ownsText(job, extra), 90), step(at.rel));
+      return say(`${onlyPath(at.rel, full)}${rel === at.rel ? '' : ` is ${cut(rel, 60)} on this disk, which`} is not in job ${id}'s owns`, cut(ownsText(job, extra), 90), step(rel));
     },
   },
   {
@@ -1267,6 +1282,7 @@ export const RULES = Object.freeze([
         }
       }
       if (cmds.some((w) => progName(w[0]) === 'git' && gitSub(w).sub === 'commit')) {
+        if (state.scan?.moved) return say('the .git of this folder is not the one the foreman made it with', 'a commit in the job\'s own git alone', 'put the file .git back as it was, or end: the foreman saves what is on the disk');
         const hits = state.scan?.hits;
         if (typeof hits !== 'number') throw new Error('the secret scan of the staged change gave no count');
         if (hits > 0) return say(`the secret scan found ${hits} secret${hits === 1 ? '' : 's'} in the staged change`, 'no commit with a secret', 'take the secret out of the staged files, then commit');
@@ -2293,10 +2309,26 @@ function cameAlong({ fs, path, cp, event }, root) {
   }
   // Windows and macOS open ".Aisle-Job" by this name too.
   const name = process.platform === 'win32' || process.platform === 'darwin' ? `:(icase)${JOB_FILE}` : JOB_FILE;
-  const r = cp.spawnSync('git', ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', root, 'ls-files', '--error-unmatch', '--', name], { timeout: 5000, windowsHide: true, stdio: 'ignore' });
+  const env = gitEnv({ fs, path }, root);
+  if (!env) return false;   // the foreman wrote the file, whatever git stands there by now
+  const r = cp.spawnSync('git', ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', root, 'ls-files', '--error-unmatch', '--', name], { env, timeout: 5000, windowsHide: true, stdio: 'ignore' });
   if (r.status !== 128) return r.status === 0;
   for (let d = path.resolve(root), up = ''; d !== up; up = d, d = path.dirname(d)) if (fs.existsSync(path.join(d, '.git'))) return true;
   return false;
+}
+
+/**
+ * What git is given for the gate's own looks into a job's folder (job a11a). The gate runs outside a worker's sandbox, so in a folder that
+ * a foreman made git is asked as that foreman asks it (AISLE_GIT, set where the worker starts), whatever the worker left in the project's
+ * .git. → the environment, or null where the folder's .git is not the file any more that it was made with: that git is not asked at all.
+ */
+function gitEnv({ fs, path }, root) {
+  if (!process.env.AISLE_GIT) return process.env;
+  const at = (p) => { let x = path.resolve(root, p); try { x = fs.realpathSync(x); } catch { /* as it is written */ } return process.platform === 'linux' ? x : x.toLowerCase(); };
+  try {
+    const look = JSON.parse(process.env.AISLE_GIT), to = /^gitdir: (.+?)\s*$/.exec(fs.readFileSync(`${root}/.git`, 'utf8'))[1];
+    return at(to) === at(path.dirname(look.GIT_INDEX_FILE)) ? { ...process.env, ...look } : null;
+  } catch { return null; }
 }
 
 /** One line in the job log: when, which job and session, what; never a tool's input or a message's text. */
@@ -2362,6 +2394,27 @@ function keeperGate({ fs, path, root }) {
   }
 }
 
+/**
+ * A path inside `root` as the disk spells it, name by name; a name that is not there yet stays as it is written. A disk that opens
+ * README.md for "readme.md" (Windows, most Macs) says that "readme.md" is there, while the folder's list has only the other spelling.
+ */
+export function asOnDisk({ fs }, root, rel) {
+  let dir = root;
+  return rel.split('/').map((seg) => {
+    let on = seg;
+    try {
+      const names = fs.readdirSync(dir);
+      if (!names.includes(seg) && fs.existsSync(`${dir}/${seg}`)) {
+        // A short name of Windows (README~1.MD) is in no list: the disk says which name it stands for.
+        on = names.find((n) => lowPath(n) === lowPath(seg)) ?? fs.realpathSync.native(`${dir}/${seg}`).split(/[\\/]/).pop();
+        if (!names.includes(on)) on = seg;
+      }
+    } catch { /* a folder that is not there yet */ }
+    dir = `${dir}/${on}`;
+    return on;
+  }).join('/');
+}
+
 /** What the rules need on a PreToolUse call (cl4a/wishes.md 4), each read only for the tools that use it. */
 function toolState(io) {
   const { fs, os, event, root, job } = io;
@@ -2373,12 +2426,19 @@ function toolState(io) {
   if (SHELL_TOOLS.has(tool) || EDIT_TOOLS.has(tool)) {
     state.tempDirs = [...new Set([os.tmpdir(), process.env.TEMP, process.env.TMP, process.env.TMPDIR].filter((d) => typeof d === 'string' && d.trim()))];
   }
+  if (EDIT_TOOLS.has(tool)) {
+    try {
+      const at = placePath(toolPath(event), { root, cwd: event.cwd });
+      if (at.inside) state.onDisk = asOnDisk(io, root, at.rel);
+    } catch { /* the rule says what is wrong with the path */ }
+  }
   if (SHELL_TOOLS.has(tool)) {
     try { state.topFolders = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { /* the rule logs it */ }
     const command = String(event.tool_input?.command ?? '');
     if (/\bcommit\b/.test(command)) {
       const hits = stagedSecrets(io, COMMIT_ALL.test(command));
       if (typeof hits === 'number') state.scan = { hits };
+      else if (hits === null) state.scan = { moved: true };
     }
   }
   if (tool === 'Agent' || tool === 'Task' || tool === 'Workflow') {
@@ -2393,22 +2453,25 @@ function toolState(io) {
 }
 
 /** What the stop rule needs: whether the worktree holds a change (git status, the worker's files aside) and RESUME.md's age. */
-function stopState({ fs, cp, root, now }) {
+function stopState({ fs, path, cp, root, now }) {
   const state = { root };
   try { state.resumeAgeMinutes = (now - fs.statSync(`${root}/RESUME.md`).mtimeMs) / 60000; } catch (e) { if (e?.code === 'ENOENT') state.resumeAgeMinutes = null; }
-  if (fs.existsSync(`${root}/.git`)) {
-    const r = cp.spawnSync('git', ['-c', 'core.fsmonitor=false', '-C', root, 'status', '--porcelain', '--untracked-files=normal'], { encoding: 'utf8', timeout: 15000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const env = fs.existsSync(`${root}/.git`) && gitEnv({ fs, path }, root);
+  if (env) {
+    const r = cp.spawnSync('git', ['-c', 'core.fsmonitor=false', '-C', root, 'status', '--porcelain', '--untracked-files=normal', ...(process.env.AISLE_GIT ? ['--ignore-submodules=dirty'] : [])], { env, encoding: 'utf8', timeout: 15000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     if (r.status === 0) state.dirty = dirtyOf(r.stdout);
   }
   return state;
 }
 
-/** The secrets in what a commit would take, by diffSecretHits: the staged diff, and the one against HEAD on -a. */
-function stagedSecrets({ fs, cp, root }, all) {
+/** The secrets in what a commit would take, by diffSecretHits: the staged diff, and the one against HEAD on -a. null: see gitEnv. */
+function stagedSecrets({ fs, path, cp, root }, all) {
+  const env = gitEnv({ fs, path }, root);
+  if (!env) return null;
   if (!fs.existsSync(`${root}/.git`)) return undefined;
   let hits = 0;
   for (const args of all ? [['--cached'], ['HEAD']] : [['--cached']]) {
-    const r = cp.spawnSync('git', ['-C', root, 'diff', '--no-color', '--no-ext-diff', ...args], { encoding: 'utf8', timeout: 8000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const r = cp.spawnSync('git', ['-c', 'core.fsmonitor=false', '-C', root, ...SCAN_DIFF, ...args], { env, encoding: 'utf8', timeout: 8000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     if (r.status !== 0) return undefined;
     hits = Math.max(hits, diffSecretHits(r.stdout));
   }

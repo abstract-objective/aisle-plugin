@@ -25,11 +25,11 @@
 // sends a credential, and nothing reaches the network.
 //
 // Usage limits are never a reason here to hold a line or a wake: a line waits only for a chat to post it.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, readdirSync, statSync, unlinkSync, rmdirSync, appendFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, readdirSync, realpathSync, statSync, unlinkSync, rmdirSync, appendFileSync } from 'node:fs';
 import { join, dirname, resolve, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { ROOM_SAYS } from '../scripts/who-pays.mjs';
 
 export const LINK_FILE = 'link.json';
@@ -640,9 +640,9 @@ async function readInput(ms = 3000) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { return {}; }
 }
 
-// The main check as sleep.mjs makes it: on Windows a path's case may differ between argv and import.meta.url (b17 R2 f7).
-const started = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : '';
-const isMain = process.platform === 'win32' ? started.toLowerCase() === import.meta.url.toLowerCase() : started === import.meta.url;
+// The main check as sleep.mjs makes it: by the real path, in any case.
+const realPath = (p) => { let r; try { r = realpathSync(p); } catch { r = resolve(p); } return process.platform === 'win32' ? r.toLowerCase() : r; };
+const isMain = Boolean(process.argv[1]) && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url));
 if (isMain) {
   const mode = process.argv[2];
   // Ended from outside (the chat closed): its wake mark goes with it, when still its own.

@@ -4,7 +4,7 @@
 #
 #   SessionStart (every source: startup, resume, clear, compact)
 #       the chat's first context: the first goal line of <folder>/aisle/GOAL.md, quoted as data, or one line that
-#       says none is written yet
+#       says none is written yet; and, where <folder>/aisle/ROOM names the project's room, which one that is (room_of)
 #   PreToolUse, an edit (Edit, Write, MultiEdit, NotebookEdit)
 #       the goal again before the edit, at most once every 30 minutes per chat (its session_id)
 #
@@ -46,6 +46,7 @@ Q='"'
 SL='/'
 MARK='^([-*+]|[0-9]+[.)]) (.*)$'
 LEAD=$'^[ \t\r\v\f]+'
+ROOM_ID='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
 
 # $1 -> WS: every character JavaScript's \s takes made a blank, each run of blanks one blank, none at either end.
 ws() {
@@ -489,6 +490,25 @@ commas() {
   C=$n$out
 }
 
+# $1, the project's aisle/ROOM -> ROOM_SAID: which room is this project's, said at a chat's start; '' with no such file or an
+# empty one (job sc23). Of 18 fresh chats asked for their project's news without it, 11 answered with another room's; of 26
+# with it, none (research/room-file/RESULT.md).
+# The file comes with the repository, whoever wrote it, so of its words only an id is said here, never a title; and a link in
+# its place is not followed. A listener's wake for another room names that room, and so may the user: both go before this line.
+room_of() {
+  local line=''
+  ROOM_SAID=''
+  [ -f "$1" ] && [ ! -L "$1" ] || return 0
+  # Up to the first NUL (-d ''): read drops NULs uncounted, and 1 MB of them held a chat's start for ten seconds.
+  IFS= read -r -d '' -n 200 line < "$1" || :
+  line=${line%%$'\n'*}
+  ws "$line"
+  [ -n "$WS" ] || return 0
+  if [[ $WS =~ $ROOM_ID ]]; then ROOM_SAID=" Its AIsle room is $WS (aisle/ROOM, its title on the second line): pass that id as room on every AIsle call for this project, unless your user has named another or a wake names one."
+  else ROOM_SAID=" Its AIsle room is named on the first line of aisle/ROOM: pass that line as room on every AIsle call for this project, unless your user has named another or a wake names one."; fi
+  ROOM_SAID="$ROOM_SAID If an answer says this sign-in is not in that room, tell your user the room's title and the one step the answer names (none named: an invite from whoever runs that room), and never another room's news as this project's."
+}
+
 # The hook's input, its folder, and what it says. Every way out is exit 0.
 main() {
   local input='' re ev sid now last stamp cwd p found='' top dir text
@@ -546,13 +566,16 @@ main() {
       # "AIsle" for "aisle" every chat started in the home folder was told to write a goal there (mission bugs, 2026-12-23).
       [ -e "$dir/aisle/GOAL.md" ] || [ -e "$dir/aisle/PLAN.md" ] || [ -e "$dir/aisle/ROOM" ] || return 0
       text="AIsle: this project has no goal written yet (aisle/GOAL.md line 1). Write it there from what your user has already said, or ask once in one line, and keep working meanwhile."
+      room_of "$dir/aisle/ROOM"
+      text="$text$ROOM_SAID"
     else
       text="AIsle: this project's goal (aisle/GOAL.md line 1): $QGOAL. Every step serves it."
-      [ -e "$dir/aisle/ROOM" ] && text="$text In its room, whoami's first line is the room's goal."
       if (( GLEN > GOAL_MOST )); then
         commas "$GLEN"
         text="$text It is ${GOVER:+at least }$C characters; shorten aisle/GOAL.md line 1 to $GOAL_MOST at most."
       fi
+      room_of "$dir/aisle/ROOM"
+      text="$text$ROOM_SAID"
     fi
   else
     [ -n "$GOAL" ] || return 0

@@ -1,0 +1,3757 @@
+{
+ "about": "What only an owner can give a new project, by kind of project: the checked list behind the page \"What I need from you\" (skill needs-first). A fact is what its page said on the day in \"read\"; \"not\" is what the page does not say. \"in\" says for which country a page holds (two letters, or EU, EEA, EURO). \"local\" names the facts of a need of which one must hold where the owner lives: where none does, the list's price, wait or law is another country's, and the page of their own is read. \"only\" names the countries that a maker takes firms from. \"own\" names the fields that are an example here and are said anew for each project. \"guess\" names the fields of a need that no page gave. Prices and waits age: read a page again before you quote it when it was read more than 60 days ago.",
+ "kinds": {
+  "booking": "a small firm's page where customers pick a time",
+  "shop": "a shop of one's own that takes payments",
+  "web-service": "a web service people pay for every month",
+  "phone-app": "an app in the phone stores",
+  "game": "a game that is sold or given away",
+  "inside-tool": "a tool for the people inside one firm",
+  "ai-assistant": "a helper that answers people with AI",
+  "data-pipeline": "numbers collected, added up and sent by themselves",
+  "add-on": "an add-on for a browser or another program"
+ },
+ "facts": {
+  "apple-duns": {
+   "page": "https://developer.apple.com/help/account/membership/D-U-N-S",
+   "says": "A D-U-N-S number is free. Up to 5 business days to get it, then up to 2 business days until Apple has it.",
+   "read": "2026-12-23"
+  },
+  "apple-enroll": {
+   "page": "https://developer.apple.com/programs/enroll/",
+   "says": "99 USD per membership year. A person enrols with a legal name, which the store shows as the seller. An organization needs a legal entity, a D-U-N-S number, a public website and work mail on its own domain.",
+   "not": "how long enrolling takes",
+   "read": "2026-12-23"
+  },
+  "apple-paid-apps": {
+   "page": "https://developer.apple.com/help/app-store-connect/manage-agreements/sign-and-update-agreements",
+   "says": "Only the Account Holder can sign the Paid Apps Agreement, and it must be active before a paid app or an in-app purchase can be handed in.",
+   "not": "how long it takes to become active",
+   "read": "2026-12-23"
+  },
+  "apple-review": {
+   "page": "https://developer.apple.com/distribute/app-review/",
+   "says": "At least half of all apps are reviewed in less than 24 hours, 90% in less than 48.",
+   "read": "2026-12-23"
+  },
+  "apple-small-business": {
+   "page": "https://developer.apple.com/app-store/small-business-program/",
+   "says": "15% instead of the full rate, up to 1 million USD in proceeds a year. The Account Holder must enrol; the lower rate starts 15 days after the end of the fiscal month of approval.",
+   "read": "2026-12-23"
+  },
+  "apple-trader": {
+   "page": "https://developer.apple.com/help/app-store-connect/manage-compliance-information/manage-european-union-digital-services-act-trader-requirements",
+   "says": "Every account must say whether it is a trader. A trader's address or P.O. box, phone and mail are shown on the app's page in the EU.",
+   "read": "2026-12-23"
+  },
+  "backblaze-caps": {
+   "page": "https://www.backblaze.com/docs/cloud-storage-data-caps-and-alerts",
+   "says": "A cap on the money spent a day can be set; a warning comes at 75% and at 100% of it.",
+   "read": "2026-12-23"
+  },
+  "backblaze-price": {
+   "page": "https://www.backblaze.com/cloud-storage/pricing",
+   "says": "The first 10 GB are always free, then from 6.95 USD a TB a month.",
+   "read": "2026-12-23"
+  },
+  "betrvg-87": {
+   "page": "https://www.gesetze-im-internet.de/betrvg/__87.html",
+   "says": "In Germany the works council has a say before a system comes in that can watch how employees behave or perform.",
+   "read": "2026-12-23",
+   "in": "DE"
+  },
+  "chrome-2step": {
+   "page": "https://developer.chrome.com/docs/webstore/program-policies/two-step-verification",
+   "says": "Two-step sign-in is needed before an extension can be published or updated.",
+   "read": "2026-12-23"
+  },
+  "chrome-account": {
+   "page": "https://developer.chrome.com/docs/webstore/register",
+   "says": "A fee paid once. The account's mail address can never be changed.",
+   "not": "the sum of the fee",
+   "read": "2026-12-23"
+  },
+  "chrome-review": {
+   "page": "https://developer.chrome.com/docs/webstore/review-process",
+   "says": "Most reviews end within a few days, some take up to a few weeks.",
+   "read": "2026-12-23"
+  },
+  "claude-credit": {
+   "page": "https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage",
+   "says": "Use is paid in advance. Without credit no call goes through. Topping up by itself is optional. Credit ends one year after it is bought.",
+   "not": "the smallest purchase",
+   "read": "2026-12-23"
+  },
+  "claude-limit": {
+   "page": "https://platform.claude.com/docs/en/api/rate-limits",
+   "says": "An owner can set a monthly spending limit; at the limit the calls are refused until the next month.",
+   "read": "2026-12-23"
+  },
+  "claude-price": {
+   "page": "https://platform.claude.com/docs/en/about-claude/pricing",
+   "says": "No free trial. The smallest purchase is 5 USD.",
+   "read": "2026-12-23"
+  },
+  "cloudflare-account": {
+   "page": "https://developers.cloudflare.com/fundamentals/account/create-account/",
+   "says": "An account needs a mail address and a password, then a press on the link in Cloudflare's mail.",
+   "not": "a payment card",
+   "read": "2026-12-23"
+  },
+  "cloudflare-mail": {
+   "page": "https://developers.cloudflare.com/email-service/platform/pricing/",
+   "says": "Mail to customers needs the paid plan: 3,000 mails a month are in it, then 0.35 USD for each 1,000. On the free plan only addresses the owner has confirmed can be written to.",
+   "read": "2026-12-23"
+  },
+  "cloudflare-registrar": {
+   "page": "https://www.cloudflare.com/products/registrar/",
+   "says": "Names are sold at the registry's price with no markup; more than 430 endings.",
+   "read": "2026-12-23"
+  },
+  "cloudflare-workers-dev": {
+   "page": "https://developers.cloudflare.com/workers/configuration/routing/workers-dev/",
+   "says": "The free workers.dev address \"is intended for personal or hobby projects that aren't business-critical\"; a business should use its own name.",
+   "read": "2026-12-23"
+  },
+  "cloudflare-workers-limit": {
+   "page": "https://developers.cloudflare.com/workers/platform/limits/",
+   "says": "Above 100,000 requests a day a free account answers with an error until midnight UTC.",
+   "read": "2026-12-23"
+  },
+  "cloudflare-workers-price": {
+   "page": "https://developers.cloudflare.com/workers/platform/pricing/",
+   "says": "Free: 100,000 requests a day. Paid: at least 5 USD a month for the account, with 10 million requests in it. A spending limit can be set that blocks further calls.",
+   "read": "2026-12-23"
+  },
+  "edge-account": {
+   "page": "https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/create-dev-account",
+   "says": "No fee. The country and the kind of account cannot be changed. A firm's check takes a few days to a few weeks.",
+   "read": "2026-12-23"
+  },
+  "entra-consent": {
+   "page": "https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/user-admin-consent-overview",
+   "says": "A firm can switch off that its people allow new programs themselves; then only an administrator can allow one.",
+   "read": "2026-12-23"
+  },
+  "eu-oss": {
+   "page": "https://europa.eu/youreurope/business/taxation/vat/one-stop-shop/index_en.htm",
+   "says": "One registration for the VAT of sales to people in other EU countries. Also open to firms outside the EU; imports of up to EUR 150 an order have a scheme of their own.",
+   "read": "2026-12-23"
+  },
+  "eu-vat-small": {
+   "page": "https://europa.eu/youreurope/business/taxation/vat/cross-border-vat/index_en.htm",
+   "says": "A firm in one EU country whose distance sales to customers in other EU countries stay under EUR 10,000 a year may charge its own country's VAT on them.",
+   "not": "whether the sum is before or after VAT",
+   "read": "2026-12-24",
+   "in": "EU"
+  },
+  "eu-oss-start": {
+   "page": "https://vat-one-stop-shop.ec.europa.eu/one-stop-shop/register-oss_en",
+   "says": "A registration takes effect \"from the first day of the calendar quarter following\" the one in which it was asked for.",
+   "read": "2026-12-23"
+  },
+  "expo-apple-key": {
+   "page": "https://docs.expo.dev/submit/ios/",
+   "says": "Uploading without a person needs an App Store Connect API key; only the Account Holder or an Admin can make a team key.",
+   "read": "2026-12-23"
+  },
+  "expo-google-key": {
+   "page": "https://docs.expo.dev/submit/android/",
+   "says": "Handing a version in by program needs a key of a Google service account.",
+   "read": "2026-12-23"
+  },
+  "expo-price": {
+   "page": "https://expo.dev/pricing",
+   "says": "Free: 15 Android and 15 iPhone builds a month. Starter: 19 USD a month plus use.",
+   "read": "2026-12-23"
+  },
+  "gdpr-13": {
+   "page": "https://gdpr-info.eu/art-13-gdpr/",
+   "says": "A person must be told who holds the data and how to reach them, what it is for, on what ground, and how long it is kept.",
+   "read": "2026-12-23",
+   "in": [
+    "EEA",
+    "GB"
+   ]
+  },
+  "gdpr-27": {
+   "page": "https://gdpr-info.eu/art-27-gdpr/",
+   "says": "A firm outside the EU that offers goods or services to people in it names a representative there in writing, unless it handles their data only now and then and without risk. The representative sits in an EU country where such people are.",
+   "read": "2026-12-23"
+  },
+  "gdpr-28": {
+   "page": "https://gdpr-info.eu/art-28-gdpr/",
+   "says": "Whoever handles personal data for another firm needs a contract that says what, why, how long and whose data.",
+   "read": "2026-12-23",
+   "in": [
+    "EEA",
+    "GB"
+   ]
+  },
+  "github-actions": {
+   "page": "https://docs.github.com/en/billing/concepts/product-billing/github-actions",
+   "says": "The free plan holds 12 USD of test runs a month for private code. With no way of paying on file, further runs are blocked, not billed.",
+   "read": "2026-12-23"
+  },
+  "google-play-account": {
+   "page": "https://support.google.com/googleplay/android-developer/answer/6112435",
+   "says": "25 USD, paid once. Government ID and a card under the legal name. A personal account must prove access to a real Android phone with the Play Console app.",
+   "not": "how long the check of the papers takes",
+   "read": "2026-12-23"
+  },
+  "google-play-company": {
+   "page": "https://support.google.com/googleplay/android-developer/answer/13628312",
+   "says": "An organization needs a D-U-N-S number, which can take up to 30 days. The store shows its legal name, address, mail and phone. A personal account that earns money shows its full address too.",
+   "read": "2026-12-23"
+  },
+  "google-play-delete": {
+   "page": "https://support.google.com/googleplay/android-developer/answer/13327111",
+   "says": "An app in which people make an account needs a web page where they can ask for that account and its data to be deleted; the link goes into the Data safety form.",
+   "read": "2026-12-23"
+  },
+  "google-play-fees": {
+   "page": "https://support.google.com/googleplay/android-developer/answer/16954621",
+   "says": "10% of a subscription, and 5% more when Google's own billing is used; in the EEA, the UK and the US since 2026-06-30, elsewhere step by step until 2027-09-30.",
+   "read": "2026-12-23"
+  },
+  "google-play-testers": {
+   "page": "https://support.google.com/googleplay/android-developer/answer/14151465",
+   "says": "A personal account made after 2023-11-13 needs at least 12 testers who stay opted in for 14 days without a break before it may ask for the public release. The answer usually takes seven days or less.",
+   "read": "2026-12-23"
+  },
+  "google-sensitive": {
+   "page": "https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification",
+   "says": "A program that reads other people's Google data is checked first: up to 10 days. Ready before it: a home page and a privacy page on an address of one's own, a reason for each right, a short film.",
+   "read": "2026-12-23"
+  },
+  "google-sheets": {
+   "page": "https://developers.google.com/workspace/sheets/api/limits",
+   "says": "Reading a sheet by program costs nothing; above 300 reads a minute it answers with an error.",
+   "read": "2026-12-23"
+  },
+  "gov-uk-cosmetics": {
+   "page": "https://www.gov.uk/guidance/making-cosmetic-products-available-to-consumers-in-great-britain",
+   "says": "Every cosmetic product needs a responsible person with a UK address, a safety check by a qualified assessor before it is sold, and an entry with the product safety office.",
+   "not": "how long the check takes",
+   "read": "2026-12-23",
+   "in": "GB"
+  },
+  "gov-uk-data-fee": {
+   "page": "https://www.gov.uk/data-protection-register-notify-ico-personal-data",
+   "says": "In the UK a business that handles personal data pays a yearly fee unless it is exempt: 52 or 78 GBP for most.",
+   "read": "2026-12-23",
+   "in": "GB"
+  },
+  "gov-uk-food": {
+   "page": "https://www.gov.uk/food-business-registration",
+   "says": "Whoever sells, cooks, stores, handles, prepares or distributes food may be a food business, from home and online too. Registering is due at least 28 days before trading.",
+   "read": "2026-12-23",
+   "in": "GB"
+  },
+  "gov-uk-vat": {
+   "page": "https://www.gov.uk/register-for-vat",
+   "says": "A UK firm must register above 90,000 GBP of sales in 12 months; a firm outside the UK that sells there must register whatever it sells.",
+   "not": "how long the number takes",
+   "read": "2026-12-23"
+  },
+  "gov-uk-vat-parcels": {
+   "page": "https://www.gov.uk/guidance/vat-and-overseas-goods-sold-directly-to-customers-in-the-uk",
+   "says": "A seller outside the UK who sends parcels of 135 GBP or less must charge UK VAT at the sale and register for it first.",
+   "read": "2026-12-23"
+  },
+  "healthchecks-price": {
+   "page": "https://healthchecks.io/pricing/",
+   "says": "0 USD a month for watching 20 jobs.",
+   "read": "2026-12-23"
+  },
+  "hetzner-billing": {
+   "page": "https://docs.hetzner.com/cloud/billing/faq/",
+   "says": "The bill never goes above the monthly price. A box is paid for until it is deleted, also when switched off. Daily copies cost 20% more.",
+   "not": "how a new account is checked",
+   "read": "2026-12-23"
+  },
+  "hetzner-price": {
+   "page": "https://www.hetzner.com/cloud/",
+   "says": "From 5.49 EUR (1 processor, 1 GB) or 5.99 EUR (2 processors, 4 GB) a month before VAT; what can be ordered changes from day to day, and the page marks what can't. The bill never goes above the monthly price; traffic above 20 TB is extra.",
+   "read": "2026-12-24"
+  },
+  "itch-faq": {
+   "page": "https://itch.io/docs/creators/faq",
+   "says": "Using itch.io costs nothing; the maker chooses the share of sales that itch.io gets.",
+   "not": "any approval before an upload",
+   "read": "2026-12-23"
+  },
+  "lucid": {
+   "page": "https://www.verpackungsregister.org/en/registration/find-out-about-registrations",
+   "says": "Whoever brings packaged goods to buyers in Germany must be in the LUCID register. Registering is free; most sellers also need a contract with a recycling system and must report amounts.",
+   "not": "how long it takes",
+   "read": "2026-12-23",
+   "in": "DE"
+  },
+  "mozilla-signing": {
+   "page": "https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/",
+   "says": "Firefox takes only add-ons signed by Mozilla. Signing takes up to 24 hours; a person may look at it later.",
+   "read": "2026-12-23"
+  },
+  "paddle-check": {
+   "page": "https://www.paddle.com/help/start/account-verification/what-is-business-verification",
+   "says": "The firm's registration papers, and each owner above 25%; a person who trades under their own name needs no such check. Often instant; by hand an estimated 2 to 4 business days.",
+   "read": "2026-12-24"
+  },
+  "paddle-price": {
+   "page": "https://www.paddle.com/pricing",
+   "says": "5% + 50 US cents a sale, no monthly fee; sales tax is worked out, filed and paid by Paddle.",
+   "read": "2026-12-23"
+  },
+  "paddle-site": {
+   "page": "https://www.paddle.com/help/start/account-verification/what-is-domain-approval",
+   "says": "The site must be live on https and show its terms, its refund policy, its privacy page and its prices. Most sites are checked at once by a machine.",
+   "read": "2026-12-23"
+  },
+  "porkbun-com": {
+   "page": "https://porkbun.com/tld/com",
+   "says": "11.81 USD a year for a .com, \"The price you see is the price you pay, year after year\".",
+   "read": "2026-12-23"
+  },
+  "postmark-approval": {
+   "page": "https://postmarkapp.com/support/article/1084-how-does-the-account-approval-process-work",
+   "says": "A new account is reviewed in less than 24 hours on weekdays, a little longer on weekends.",
+   "read": "2026-12-23"
+  },
+  "resend-dns": {
+   "page": "https://resend.com/docs/knowledge-base/what-if-my-domain-is-not-verifying",
+   "says": "A name is often confirmed within 15 minutes of adding its records; the records can take up to 72 hours to be seen everywhere.",
+   "read": "2026-12-23"
+  },
+  "resend-domain": {
+   "page": "https://resend.com/docs/dashboard/domains/introduction",
+   "says": "A name of one's own must be confirmed before any mail can be sent.",
+   "read": "2026-12-23"
+  },
+  "resend-limits": {
+   "page": "https://resend.com/docs/knowledge-base/account-quotas-and-limits",
+   "says": "Free: 100 mails a day and 3,000 a month, 3 names. At the limit the mail is refused, not queued.",
+   "read": "2026-12-23"
+  },
+  "sendcloud-price": {
+   "page": "https://www.sendcloud.com/pricing/",
+   "says": "No monthly fee up to 20 parcels a month, each label is billed; then from 28 EUR a month when paid by the year, and 0.10 EUR a label. Its own rates in eight countries; from Czechia, Denmark, Poland, Portugal and Sweden only with your own contract with a carrier.",
+   "read": "2026-12-24",
+   "maker": "Sendcloud",
+   "shut": "has no rates of its own",
+   "only": "AT BE FR DE IT NL ES GB"
+  },
+  "shopify-price": {
+   "page": "https://www.shopify.com/pricing",
+   "says": "The cheapest full plan is 39 USD a month, or 29 USD a month when paid by the year. Each country has a page and a price of its own: 27 EUR and 19 EUR in Portugal.",
+   "read": "2026-12-24",
+   "in": "US"
+  },
+  "steam-direct": {
+   "page": "https://partner.steamgames.com/steamdirect",
+   "says": "100 USD for each game, not refunded, given back after 1,000 USD of adjusted sales. In its order: sign, pay the fee, hand in the bank, tax and identity papers (15 to 30 days), then the way in to build the game's page. 21 days must pass between paying the fee and the release. The coming-soon page must be public for at least two weeks. A review takes 1 to 5 days.",
+   "read": "2026-12-24"
+  },
+  "steam-fee": {
+   "page": "https://partner.steamgames.com/doc/gettingstarted/appfee",
+   "says": "100 USD for each new game, by any way of paying that Steam takes except the Steam wallet. Only the person who paid can use the credit.",
+   "read": "2026-12-23"
+  },
+  "steam-playtest": {
+   "page": "https://partner.steamgames.com/doc/features/playtest",
+   "says": "A Steam Playtest is free for the maker and the players and leaves the game's reviews and wish lists alone.",
+   "read": "2026-12-23"
+  },
+  "steam-release": {
+   "page": "https://partner.steamgames.com/doc/store/releasing",
+   "says": "The store page's review typically takes 3 to 5 business days; hand it in at least 7 days before it should be public. At least two weeks as coming soon.",
+   "read": "2026-12-23"
+  },
+  "steam-survey": {
+   "page": "https://partner.steamgames.com/doc/gettingstarted/contentsurvey",
+   "says": "A content survey must be filled in before the store page and the build can be reviewed. It asks to describe in detail where AI was used to make the game.",
+   "read": "2026-12-23"
+  },
+  "stripe-activate": {
+   "page": "https://docs.stripe.com/get-started/account/activate",
+   "says": "Everything can be tried in a sandbox first. Real payments need the business checked in the Dashboard. The country cannot be changed afterwards. Buyers see the business's name, website, support mail, phone and address. When an AI helps, the owner fills in names, birth dates and tax numbers and runs that step alone.",
+   "not": "how long the check takes",
+   "read": "2026-12-23"
+  },
+  "stripe-countries": {
+   "page": "https://stripe.com/global",
+   "says": "The list of the 44 countries whose firms can have an account. Five more go through another firm, two are a preview. Israel is not on it.",
+   "read": "2026-12-24",
+   "maker": "Stripe",
+   "only": "AU AT BE BR BG CA HR CY CZ DK EE FI FR DE GI GR HK HU IE IT JP LV LI LT LU MY MT MX NL NZ NO PL PT RO SG SK SI ES SE CH TH AE GB US"
+  },
+  "stripe-payout": {
+   "page": "https://docs.stripe.com/payouts",
+   "says": "The first payout typically arrives 7 to 14 days after the first live payment.",
+   "read": "2026-12-23"
+  },
+  "stripe-price": {
+   "page": "https://stripe.com/en-de/pricing",
+   "says": "1.5% + EUR 0.25 for a standard card of the European Economic Area, 2.5% + EUR 0.25 for a UK card. No setup fee. On 24 December 2026 its pages for the other 20 countries with the euro said the same.",
+   "read": "2026-12-23",
+   "in": "EURO"
+  },
+  "sumup-read": {
+   "page": "https://developer.sumup.com/api/payouts",
+   "says": "A right of its own, payouts.read, is enough to list the payouts.",
+   "read": "2026-12-23"
+  },
+  "twilio-uk-price": {
+   "page": "https://www.twilio.com/en-us/sms/pricing/gb",
+   "says": "0.056 USD for each part of a text message to a UK mobile, and 2.50 USD a month for a number.",
+   "read": "2026-12-23",
+   "in": "GB"
+  },
+  "twilio-us": {
+   "page": "https://www.twilio.com/docs/messaging/compliance/a2p-10dlc",
+   "says": "Whoever sends text messages from a program to people in the US must register first.",
+   "not": "the price and the time",
+   "read": "2026-12-23",
+   "in": "US"
+  },
+  "twilio-whatsapp": {
+   "page": "https://www.twilio.com/docs/whatsapp/self-sign-up",
+   "says": "A WhatsApp sender needs a phone number that is not on WhatsApp yet, and Meta must check the firm before real use: \"varies by region and can take several weeks\".",
+   "read": "2026-12-23"
+  },
+  "eu-packaging-rep": {
+   "page": "https://environment.ec.europa.eu/news/suspension-authorised-representative-requirement-under-packaging-rules-published-official-journal-2026-12-23_en",
+   "says": "Regulation (EU) 2026/2859, published on 23 December 2026 and in effect three days later: an EU firm that puts less than one tonne of packaging a year on another member state's market needs no authorised representative there. It must still register and pay in each state where it sells.",
+   "read": "2026-12-23",
+   "in": "EU"
+  },
+  "pl-bdo": {
+   "page": "https://www.biznes.gov.pl/pl/portal/ou170",
+   "says": "A firm that puts products in packaging on the Polish market must be in the BDO register before it starts. For a micro firm 200 PLN to register, then 200 PLN a year. The office has 30 days from a complete application.",
+   "read": "2026-12-23",
+   "in": "PL"
+  },
+  "eu-toys": {
+   "page": "https://single-market-economy.ec.europa.eu/sectors/toys/toy-safety_en",
+   "says": "All toys sold in the EU must carry the CE marking. The maker may check them itself against the European standards, or have an outside body do it. The new toy regulation applies from 1 August 2030.",
+   "not": "no time and no price for a test",
+   "read": "2026-12-23",
+   "in": "EU"
+  },
+  "fr-micro": {
+   "page": "https://entreprendre.service-public.gouv.fr/vosdroits/F36746?lang=en",
+   "says": "Registering a micro-enterprise in France is free and online, with an ID and a proof of address; at the earliest one month before the start, at the latest 15 days after it. Business without the entry can cost a fine of 7,500 EUR.",
+   "not": "the days until the number arrives",
+   "read": "2026-12-23",
+   "in": "FR"
+  },
+  "uk-trading-allowance": {
+   "page": "https://www.gov.uk/guidance/tax-free-allowances-on-property-and-trading-income",
+   "says": "In the UK a person whose yearly gross income from trading is 1,000 GBP or less does not need to tell the tax office.",
+   "read": "2026-12-23",
+   "in": "GB"
+  },
+  "uk-site-facts": {
+   "page": "https://www.legislation.gov.uk/uksi/2002/2013/regulation/6/made",
+   "says": "Whoever offers a service online in the UK must show, easy to find: the name, the address, a mail address, the register number and the VAT number if there is one.",
+   "read": "2026-12-23",
+   "in": "GB"
+  },
+  "de-site-facts": {
+   "page": "https://www.gesetze-im-internet.de/ddg/__5.html",
+   "says": "In Germany a commercial online service must show, easy to find and always there: name and address, a mail address, the register and its number, and the VAT number if there is one.",
+   "read": "2026-12-23",
+   "in": "DE"
+  },
+  "twilio-uk-rules": {
+   "page": "https://www.twilio.com/en-us/guidelines/gb/sms",
+   "says": "For text messages to UK phones a sender's name needs no registration, except for protected names.",
+   "read": "2026-12-23",
+   "in": "GB"
+  },
+  "nhbf-fee": {
+   "page": "https://nhbf.co.uk/news-and-blogs/blog/gdpr-dont-ignore-your-letter-from-the-ico-information",
+   "says": "The UK hair and beauty federation (8 August 2024): the vast majority of its trade need not register with the data office; an online booking system does not make it due, a camera likely does.",
+   "read": "2026-12-23",
+   "in": "GB"
+  },
+  "cloudflare-mail-address": {
+   "page": "https://developers.cloudflare.com/email-service/get-started/send-emails/",
+   "says": "Mail can be sent only from a web address that is set up for it and has its DNS at Cloudflare.",
+   "read": "2026-12-23"
+  },
+  "meta-whatsapp-limit": {
+   "page": "https://developers.facebook.com/docs/whatsapp/messaging-limits",
+   "says": "A new business may write first to 250 different people in 24 hours. Having the business checked is one way to more.",
+   "not": "how long the check takes",
+   "read": "2026-12-24"
+  },
+  "meta-whatsapp-start": {
+   "page": "https://developers.facebook.com/docs/whatsapp/cloud-api/get-started",
+   "says": "In this order: a Meta account registered as a developer, an app with WhatsApp in a business portfolio, a messaging account, a phone number to send from.",
+   "not": "whether a payment card must be on file",
+   "read": "2026-12-24"
+  },
+  "meta-whatsapp-template": {
+   "page": "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview",
+   "says": "The first message to a person must be one that Meta has passed: its look takes up to 24 hours.",
+   "read": "2026-12-24"
+  }
+ },
+ "needs": [
+  {
+   "id": "home",
+   "kinds": [
+    "booking",
+    "shop",
+    "web-service",
+    "inside-tool",
+    "ai-assistant",
+    "add-on",
+    "phone-app",
+    "game"
+   ],
+   "title": "A home for it on the internet",
+   "short": "a home on the internet",
+   "act": "make an account at Cloudflare, in the firm's own name",
+   "applies": "it has a page, or a part that must work while your computer is off",
+   "not": "an app or a game that keeps nothing outside the phone or the computer it runs on",
+   "why": "people need it day and night, also when this computer is off",
+   "by": "the first version somebody else opens",
+   "ask": "week",
+   "minutes": 10,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there at once"
+   },
+   "cost": "free to try; 5 USD a month before tax for a business",
+   "stop": "you set a limit; end it any time",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I build it and try it on this computer; only you can open it",
+   "none": {
+    "covers": "all",
+    "way": "a host you already pay for, or this computer while only you try it"
+   },
+   "recommend": "Cloudflare, since it asks for no payment card to try",
+   "steps": [
+    {
+     "do": "Sign up with a mail address that only you read, or press Google.",
+     "open": "https://dash.cloudflare.com/sign-up",
+     "hint": "Best is one of the firm's own; not one that an employer or a school gave you. If a page asks for a payment card today, stop and tell me."
+    },
+    {
+     "do": "In this chat: say done, and I open the page where you press Authorize.",
+     "hint": "I name every right I ask for before you press."
+    }
+   ],
+   "done": "my tool on this computer shows the firm's account",
+   "facts": [
+    "cloudflare-account",
+    "cloudflare-workers-price",
+    "cloudflare-workers-limit",
+    "cloudflare-workers-dev"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "box",
+   "kinds": [
+    "data-pipeline",
+    "ai-assistant",
+    "inside-tool"
+   ],
+   "title": "A small rented computer that runs day and night",
+   "short": "a rented computer",
+   "act": "make an account at Hetzner and rent one small box",
+   "applies": "it works for long stretches or at night, which a page host does not do",
+   "not": "its home on the internet does the work too: one of the two, never both",
+   "why": "a job at night needs a computer that is on",
+   "by": "the first night it runs by itself",
+   "ask": "week",
+   "minutes": 20,
+   "wait": {
+    "days": [
+     0,
+     2
+    ],
+    "words": "up to 2 days (a guess)",
+    "guess": true
+   },
+   "cost": "about 7 EUR a month with daily copies, before VAT",
+   "stop": "a fixed price, until you delete the box",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "nobody",
+   "without": "I run it on this computer, while it is on",
+   "none": {
+    "covers": "part",
+    "way": "this computer, left on at night"
+   },
+   "recommend": "one in your own country or the EU",
+   "key": "I make the key on this computer and it stays here; you only paste its public half at the host, never into AIsle",
+   "steps": [
+    {
+     "do": "Make the account in the firm's own name and add a way to pay.",
+     "open": "https://accounts.hetzner.com/signUp"
+    },
+    {
+     "do": "In this chat: say done, and I tell you which box to pick.",
+     "hint": "I read what is in stock that day first."
+    }
+   ],
+   "done": "I reach it from this computer",
+   "facts": [
+    "hetzner-price",
+    "hetzner-billing"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "web-address",
+   "kinds": [
+    "booking",
+    "shop",
+    "web-service",
+    "phone-app",
+    "inside-tool",
+    "ai-assistant",
+    "data-pipeline",
+    "add-on",
+    "game"
+   ],
+   "title": "A web address of your own",
+   "short": "a web address of your own",
+   "act": "choose the web address and pay for its first year",
+   "applies": "customers see the address, or it sends mail in the firm's name, or a store or a payment provider asks for a site",
+   "not": "only you or friends use it: the host's free address does",
+   "why": "your mails and most payment checks need it",
+   "by": "the first real customer, or the first mail to one",
+   "ask": "live",
+   "askFor": {
+    "web-service": "week",
+    "phone-app": "week",
+    "shop": "week",
+    "data-pipeline": "week"
+   },
+   "minutes": 15,
+   "wait": {
+    "days": [
+     0,
+     3
+    ],
+    "words": "at once; its mail up to 72 hours"
+   },
+   "cost": "about 12 USD a year for a .com, before tax",
+   "stop": "switch the renewal off to end it",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "nobody",
+   "without": "it runs at the host's free address, and mail goes to a test box only I read",
+   "none": {
+    "covers": "part",
+    "way": "the host's free address, with no mail to customers yet"
+   },
+   "recommend": "a short one with your name, bought where its home is",
+   "steps": [
+    {
+     "do": "In this chat: say which of the free names you want.",
+     "hint": "I look up which ones are free and tell you three."
+    },
+    {
+     "do": "Buy it in the firm's own account, with the yearly renewal on.",
+     "open": "https://www.cloudflare.com/products/registrar/",
+     "hint": "A mail then asks you to confirm your address: press its link the same day."
+    }
+   ],
+   "done": "the address stands in the firm's account, paid for a year",
+   "facts": [
+    "porkbun-com",
+    "cloudflare-registrar",
+    "cloudflare-workers-dev",
+    "resend-dns"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "mail-out",
+   "kinds": [
+    "booking",
+    "shop",
+    "web-service",
+    "inside-tool",
+    "ai-assistant",
+    "data-pipeline"
+   ],
+   "title": "An account that sends its mail",
+   "short": "a mail account",
+   "act": "make a free account at Resend, in the firm's own name",
+   "applies": "it writes to people by mail and its home cannot send it",
+   "not": "its home sends the mail: Cloudflare's plan of 5 USD a month holds 3,000 a month, from a web address that is kept there",
+   "why": "a mail sent from an ordinary computer lands in the spam folder",
+   "by": "the first mail to somebody who is not you",
+   "ask": "live",
+   "minutes": 15,
+   "wait": {
+    "days": [
+     0,
+     3
+    ],
+    "words": "often 15 minutes, up to 72 hours"
+   },
+   "cost": "free up to 100 mails a day",
+   "stop": "above that it stops and bills nothing",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "every mail goes to a test box, where I read it",
+   "none": {
+    "covers": "part",
+    "way": "the page shows what the mail would have said"
+   },
+   "recommend": "the free plan to begin with",
+   "key": "you put the key into the host's own page for secrets, never into this chat, a room or AIsle",
+   "steps": [
+    {
+     "do": "Make the free account with the firm's own mail address.",
+     "open": "https://resend.com/signup"
+    },
+    {
+     "do": "In this chat: say done, and I tell you where its key goes.",
+     "hint": "It goes into the host's own page for secrets, never into AIsle."
+    }
+   ],
+   "done": "the account says your address is confirmed",
+   "facts": [
+    "resend-limits",
+    "resend-domain",
+    "resend-dns",
+    "postmark-approval",
+    "cloudflare-mail",
+    "cloudflare-mail-address"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "ordinary-day",
+   "kinds": [
+    "booking"
+   ],
+   "title": "Your ordinary day: hours, people, services, prices",
+   "short": "your ordinary day",
+   "act": "write me one message with your opening hours, who works when, and each service with its length and price",
+   "applies": "always",
+   "not": "you wrote it already",
+   "why": "only you know it, and with it the first look is your own business and not an example",
+   "by": "the first look",
+   "ask": "today",
+   "minutes": 15,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there as soon as you write it"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I use a made-up firm, marked as an example on every page",
+   "none": {
+    "covers": "part",
+    "way": "the example stays until you change it on the page yourself"
+   },
+   "recommend": "write it as you would tell a new colleague, in one go",
+   "steps": [
+    {
+     "do": "In this chat: write down one ordinary week.",
+     "hint": "Hours, days off, who works when, each service with its minutes and its price, who may see the customers' names, and whether each of your people is fine with the name on the page."
+    }
+   ],
+   "done": "hours, people, services and prices stand in your message",
+   "facts": [],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "firm-facts",
+   "kinds": [
+    "booking",
+    "shop",
+    "web-service",
+    "ai-assistant"
+   ],
+   "title": "What has to stand on the page about your firm",
+   "short": "your firm's details",
+   "act": "write me the firm's full name, address, phone and mail, and its register and tax number if it has one",
+   "applies": "strangers see the page",
+   "not": "only you or your own people use it",
+   "why": "the law wants them on the page, and people want to see who it is",
+   "by": "the first page a stranger sees",
+   "ask": "week",
+   "minutes": 5,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there as soon as you write it"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "the page carries a made-up firm, marked as an example",
+   "none": {
+    "covers": "nothing",
+    "way": "without them the page stays closed to strangers"
+   },
+   "recommend": "in one message with anything else you send me",
+   "steps": [
+    {
+     "do": "In this chat: write the firm's details as they should stand on the page.",
+     "hint": "No bank account and no password: I need neither."
+    }
+   ],
+   "done": "they stand in your message",
+   "facts": [
+    "uk-site-facts",
+    "de-site-facts"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "today-system",
+   "kinds": [
+    "booking",
+    "inside-tool",
+    "ai-assistant",
+    "add-on",
+    "shop"
+   ],
+   "title": "A way into the program you use today",
+   "short": "a way into your present program",
+   "act": "ask the maker of your present program how I may read your data",
+   "applies": "it must read from, write to or take over from a program you already use (a booking system, a till, a stock list)",
+   "not": "you start fresh, or use paper today",
+   "why": "their answer changes how I build it",
+   "by": "the job that reads the first real data",
+   "ask": "today",
+   "minutes": 30,
+   "wait": {
+    "days": null,
+    "words": "not known: some answer at once, some never",
+    "guess": true
+   },
+   "cost": "not known: ask the price first",
+   "stop": "ask before you say yes",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "the maker of that program",
+   "without": "I build against a made-up copy of the same shape",
+   "none": {
+    "covers": "part",
+    "way": "a file you save from that program by hand, once a day"
+   },
+   "recommend": "today, since nobody can hurry this answer",
+   "key": "a key that may only read, put by you where I tell you on this computer, never into this chat, a room or AIsle",
+   "steps": [
+    {
+     "do": "In your present program: look under settings for the word export or API.",
+     "hint": "Tell me its name and I find its help page for you."
+    },
+    {
+     "do": "By mail to its maker: ask for a key that may only read, and for the price.",
+     "hint": "I write the mail, you send it."
+    }
+   ],
+   "done": "their answer says how I may read it, or the file is here",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "web-firm",
+   "kinds": [
+    "ai-assistant",
+    "booking",
+    "add-on"
+   ],
+   "title": "One line of code from your web firm",
+   "short": "a line of code from your web firm",
+   "act": "ask the firm behind your website to put one line of code on its pages",
+   "applies": "it must appear on a website whose code somebody else looks after",
+   "not": "you can change the code yourself, or it stands on a page of its own",
+   "why": "you may change its texts, but only they reach the code",
+   "by": "the first try on your own website",
+   "ask": "today",
+   "minutes": 10,
+   "wait": {
+    "days": [
+     1,
+     14
+    ],
+    "words": "one to two weeks (a guess)",
+    "guess": true
+   },
+   "cost": "their price: ask for it first",
+   "stop": "agreed before they start",
+   "wall": [
+    "consent",
+    "money"
+   ],
+   "yes": "the firm that looks after it",
+   "without": "it runs on a page of its own, where you can try it",
+   "none": {
+    "covers": "part",
+    "way": "a link on your website to a page of its own"
+   },
+   "recommend": "with the day by which it has to be there",
+   "steps": [
+    {
+     "do": "By mail to that firm: ask what one line of code on each page costs, and by which day.",
+     "hint": "I give you the words and the line itself."
+    }
+   ],
+   "done": "they named a price and a day",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait",
+    "cost"
+   ]
+  },
+  {
+   "id": "text-messages",
+   "kinds": [
+    "booking",
+    "shop",
+    "web-service",
+    "inside-tool",
+    "ai-assistant"
+   ],
+   "title": "An account that sends the text messages",
+   "short": "text messages",
+   "act": "make an account at Twilio and pay in a small sum",
+   "applies": "it must reach phones by text message",
+   "not": "mail is enough at first: it costs nothing",
+   "why": "each message is paid for",
+   "by": "the first real text message",
+   "ask": "week",
+   "minutes": 25,
+   "wait": {
+    "days": [
+     0,
+     14
+    ],
+    "words": "at once in the UK; the US wants a registration first"
+   },
+   "cost": "about 0.06 USD a message in the UK",
+   "stop": "I stop at a daily number you name",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "nobody in the UK; the phone networks in the US",
+   "without": "the message is shown to me instead of sent",
+   "none": {
+    "covers": "all",
+    "way": "mail, and an entry in the customer's own calendar"
+   },
+   "recommend": "text messages, not WhatsApp: every phone can read them",
+   "key": "you put the key into the host's own page for secrets, never into this chat, a room or AIsle",
+   "steps": [
+    {
+     "do": "Make the account in the firm's own name.",
+     "open": "https://www.twilio.com/try-twilio"
+    },
+    {
+     "do": "In the account: pay in the smallest sum, and leave topping up by itself off."
+    }
+   ],
+   "done": "one trial message, sent from the account's own page, reaches your phone",
+   "local": [
+    "twilio-uk-price"
+   ],
+   "facts": [
+    "twilio-uk-price",
+    "twilio-us",
+    "twilio-uk-rules"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "whatsapp",
+   "kinds": [
+    "booking",
+    "shop",
+    "web-service",
+    "inside-tool",
+    "ai-assistant"
+   ],
+   "title": "WhatsApp's yes to your firm",
+   "short": "WhatsApp",
+   "act": "register the firm as a sender on WhatsApp",
+   "applies": "it must write to people on WhatsApp",
+   "not": "a text message or a mail is enough: every phone can read them",
+   "why": "a program may write there only from a registered number",
+   "by": "the first real message on WhatsApp",
+   "ask": "today",
+   "minutes": 45,
+   "wait": {
+    "days": [
+     1,
+     28
+    ],
+    "words": "a day; several weeks past 250 people a day"
+   },
+   "cost": "each message is paid for: ask for your country's price first",
+   "stop": "I stop at a daily number you name",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "Meta",
+   "without": "the message is shown to me instead of sent",
+   "none": {
+    "covers": "all",
+    "way": "a text message or a mail"
+   },
+   "recommend": "today, since their check of a firm can take weeks",
+   "key": "you put the key into the host's own page for secrets, never into this chat, a room or AIsle",
+   "steps": [
+    {
+     "do": "Make a Meta account for developers in the firm's own name, and add WhatsApp to it.",
+     "open": "https://developers.facebook.com/docs/whatsapp/cloud-api/get-started",
+     "hint": "It needs a phone number that is not on WhatsApp yet. Meta's page names no papers of a firm for this step."
+    },
+    {
+     "do": "For more than 250 people a day: start Meta's check of the firm the same day.",
+     "open": "https://developers.facebook.com/docs/whatsapp/messaging-limits",
+     "hint": "A go-between such as Twilio asks for this check before the first real message, however few the people."
+    }
+   ],
+   "done": "a message of yours arrives on your own phone",
+   "facts": [
+    "meta-whatsapp-start",
+    "meta-whatsapp-limit",
+    "meta-whatsapp-template",
+    "twilio-whatsapp"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "google-people",
+   "kinds": [
+    "booking",
+    "web-service",
+    "phone-app",
+    "ai-assistant",
+    "add-on"
+   ],
+   "title": "Google's yes to reading other people's calendars or mail",
+   "short": "Google's check",
+   "act": "hand the finished sign-in page in at Google for its check",
+   "applies": "people connect their own Google calendar, mail or files to it",
+   "not": "nobody connects a Google account, or people only sign in with one",
+   "why": "Google checks every program that reads other people's data before strangers may use it",
+   "by": "the first stranger who connects an account",
+   "ask": "live",
+   "minutes": 45,
+   "wait": {
+    "days": [
+     1,
+     10
+    ],
+    "words": "up to 10 days"
+   },
+   "cost": "none named",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "Google",
+   "without": "it works for you and the people you name as testers",
+   "none": {
+    "covers": "part",
+    "way": "a calendar address people add themselves, which needs no check"
+   },
+   "recommend": "hand it in two weeks before strangers use it",
+   "steps": [
+    {
+     "do": "Read what Google asks for, then say when I may hand it in with you.",
+     "open": "https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification",
+     "hint": "It needs your own web address, a page that says what the program does, a privacy page and a short film. I prepare all four."
+    }
+   ],
+   "done": "Google's page says the program is checked",
+   "facts": [
+    "google-sensitive"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "data-register",
+   "kinds": [
+    "booking",
+    "shop",
+    "web-service",
+    "ai-assistant",
+    "inside-tool",
+    "phone-app"
+   ],
+   "title": "The yearly data fee: does your firm owe it?",
+   "short": "a data fee",
+   "act": "answer the data office's short questions, and pay only if they say so",
+   "applies": "the firm is in the UK, or in another country with such a fee, and nobody has looked yet",
+   "not": "your country has none, or you know what you owe",
+   "why": "many small firms owe nothing; a camera in the shop makes it due",
+   "by": "the first real customer's name in it",
+   "ask": "live",
+   "minutes": 15,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there at once (a guess)",
+    "guess": true
+   },
+   "cost": "52 or 78 GBP a year for most who owe it",
+   "stop": "one payment a year",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "nobody",
+   "without": "everything runs with made-up names",
+   "none": {
+    "covers": "all",
+    "way": "I go through the questions with you"
+   },
+   "recommend": "answer the questions before the first real name goes in",
+   "steps": [
+    {
+     "do": "Answer the questions that say whether your firm must pay.",
+     "open": "https://www.gov.uk/data-protection-register-notify-ico-personal-data"
+    }
+   ],
+   "done": "you say what the questions answered, or that it is paid",
+   "local": [
+    "gov-uk-data-fee"
+   ],
+   "facts": [
+    "gov-uk-data-fee",
+    "nhbf-fee"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "rent-or-build",
+   "kinds": [
+    "shop"
+   ],
+   "title": "Rent a ready shop, or build your own",
+   "short": "rent or build",
+   "act": "say whether you want a ready shop or your own",
+   "applies": "nothing in the goal says why a ready shop would not do",
+   "not": "the goal says what a ready shop cannot do, or you decided it already",
+   "why": "a ready shop opens in days, and for ordinary goods it does the same",
+   "by": "the first page of the shop",
+   "ask": "today",
+   "minutes": 5,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "your word"
+   },
+   "cost": "a ready shop at Shopify is 39 USD a month before tax",
+   "stop": "either way you can end it",
+   "wall": [
+    "judgment",
+    "money"
+   ],
+   "yes": "nobody",
+   "without": "I start with your own shop, as you asked for it",
+   "none": {
+    "covers": "all",
+    "way": "your own shop, as you asked for it"
+   },
+   "recommend": "your own only when it must do something a ready one cannot",
+   "steps": [
+    {
+     "do": "Look at a ready shop for five minutes, then say build or rent.",
+     "open": "https://www.shopify.com/pricing"
+    }
+   ],
+   "done": "you said which",
+   "facts": [
+    "shopify-price"
+   ],
+   "local": [
+    "shopify-price"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "register-business",
+   "kinds": [
+    "shop",
+    "web-service",
+    "phone-app",
+    "game",
+    "add-on"
+   ],
+   "title": "Your registration as a business",
+   "short": "a business registration",
+   "act": "register as a one-person business on your country's own page",
+   "applies": "you will sell something and have no firm yet",
+   "not": "you have a firm, nothing is sold, or you stay under your country's limit (1,000 GBP a year in the UK)",
+   "why": "selling without it can cost a fine, in France 7,500 EUR",
+   "by": "the first real sale",
+   "ask": "live",
+   "minutes": 45,
+   "wait": {
+    "days": [
+     7,
+     21
+    ],
+    "words": "two to three weeks (a guess)",
+    "guess": true
+   },
+   "cost": "free in France; tax on what you sell comes later",
+   "stop": "you can close it again",
+   "wall": [
+    "hands"
+   ],
+   "yes": "the office",
+   "without": "everything is built and tried without a real sale",
+   "none": {
+    "covers": "part",
+    "way": "give it away for free until you are registered"
+   },
+   "recommend": "a month before the first sale, not earlier",
+   "steps": [
+    {
+     "do": "Register on your country's own page.",
+     "open": "https://entreprendre.service-public.gouv.fr/vosdroits/F36746?lang=en",
+     "hint": "This is France's page, which takes you at the earliest one month before the start. I put your own country's page here."
+    }
+   ],
+   "done": "you have the number",
+   "local": [
+    "fr-micro"
+   ],
+   "facts": [
+    "fr-micro",
+    "uk-trading-allowance"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "pay-in",
+   "kinds": [
+    "shop",
+    "booking",
+    "web-service",
+    "ai-assistant",
+    "inside-tool"
+   ],
+   "title": "An account that takes your customers' money",
+   "short": "card payments",
+   "act": "open an account at Stripe in the firm's own name",
+   "applies": "people pay by card on the page: for goods, a deposit, or each month in one country",
+   "not": "people pay on the spot, or nothing is paid",
+   "why": "they refuse some countries and some goods",
+   "by": "the first real payment",
+   "ask": "today",
+   "minutes": 45,
+   "wait": {
+    "days": [
+     7,
+     14
+    ],
+    "words": "no time stated; the first money comes 7 to 14 days after a sale"
+   },
+   "cost": "from 1.5% and 0.25 EUR of each sale",
+   "stop": "no sale, no cost",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "Stripe, which checks the firm and its owner",
+   "without": "I build all of it against Stripe's test side, where no money moves",
+   "none": {
+    "covers": "part",
+    "way": "orders with payment on the spot or by bank transfer, cards later"
+   },
+   "recommend": "today, since a no would change the whole plan",
+   "key": "you put the secret key into the host's own page for secrets, never into this chat, a room or AIsle",
+   "steps": [
+    {
+     "do": "Look whether your country is on the list.",
+     "open": "https://stripe.com/global",
+     "hint": "It is not? Say so, and I look for one that takes it."
+    },
+    {
+     "do": "Make the account and switch on two-step sign-in.",
+     "open": "https://dashboard.stripe.com/register"
+    },
+    {
+     "do": "Fill in the firm, its owner and the bank account yourself.",
+     "open": "https://dashboard.stripe.com/account/onboarding",
+     "hint": "Your birth date, tax number and bank number go into their page only. The country can't be changed later."
+    }
+   ],
+   "done": "the account says it may take real payments",
+   "local": [
+    "stripe-price"
+   ],
+   "facts": [
+    "stripe-countries",
+    "stripe-activate",
+    "stripe-payout",
+    "stripe-price"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "pay-monthly",
+   "kinds": [
+    "web-service"
+   ],
+   "title": "An account that takes the monthly payments",
+   "short": "monthly payments",
+   "act": "open an account at Paddle in the firm's own name",
+   "applies": "people in several countries pay for it every month or year",
+   "not": "it is free, they pay by invoice, or all live in one country: there card payments cost less",
+   "why": "it pays the sales tax of every country for you",
+   "by": "the first paying customer",
+   "ask": "today",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     0,
+     4
+    ],
+    "words": "often at once, else 2 to 4 business days"
+   },
+   "cost": "5% and 0.50 USD of each sale",
+   "stop": "no sale, no cost",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "Paddle, which checks the firm and its site",
+   "without": "I build against Paddle's test side, where no money moves",
+   "none": {
+    "covers": "part",
+    "way": "invoices by hand for the first customers"
+   },
+   "recommend": "now, and its check of your site once the pages are up",
+   "key": "you put the secret key into the host's own page for secrets, never into this chat, a room or AIsle",
+   "steps": [
+    {
+     "do": "Make the account in the firm's own name.",
+     "open": "https://login.paddle.com/signup"
+    },
+    {
+     "do": "Have the firm's registration paper ready and hand it in.",
+     "open": "https://www.paddle.com/help/start/account-verification/what-is-business-verification",
+     "hint": "With no company, trading under your own name, this step falls away. In a firm, anybody who owns more than a quarter of it has to be named."
+    }
+   ],
+   "done": "Paddle says the firm is approved",
+   "facts": [
+    "paddle-check",
+    "paddle-site",
+    "paddle-price"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "goods-papers",
+   "kinds": [
+    "shop"
+   ],
+   "title": "The papers your goods need",
+   "short": "papers for your goods",
+   "act": "put your goods' papers into one folder, and say which kinds have none",
+   "applies": "you sell food or drink, soap or cosmetics, toys, alcohol, or anything that heals, heats or plugs in",
+   "not": "goods with no such rule: say which ones I looked up",
+   "why": "without them you may not sell",
+   "by": "the first real sale",
+   "ask": "today",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     28,
+     28
+    ],
+    "words": "in the UK 28 days for food; no time stated for toys"
+   },
+   "cost": "a test has its price: ask for it first",
+   "stop": "agreed before you order",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "an office, or a safety expert",
+   "without": "I build the shop with those goods marked as not for sale yet",
+   "none": {
+    "covers": "part",
+    "way": "open with the goods that need no paper"
+   },
+   "recommend": "today, and open with the goods that have their papers",
+   "steps": [
+    {
+     "do": "Read what your kind of goods needs.",
+     "open": "https://single-market-economy.ec.europa.eu/sectors/toys/toy-safety_en",
+     "hint": "This is the EU's page for toys, as an example: the page for the goods and the country of this project takes its place."
+    },
+    {
+     "do": "On this computer: put the papers you have into one folder, a file for each kind.",
+     "hint": "A kind with none stays off the page until it has them."
+    }
+   ],
+   "done": "the papers of each kind are in the folder, or the office's page says it needs none",
+   "own": [
+    "wait",
+    "steps",
+    "pages"
+   ],
+   "facts": [
+    "gov-uk-food",
+    "gov-uk-cosmetics",
+    "eu-toys"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "tax-abroad",
+   "kinds": [
+    "shop",
+    "phone-app",
+    "game"
+   ],
+   "title": "Tax numbers for selling to other countries",
+   "short": "tax numbers abroad",
+   "act": "register for the sales tax of the countries you send to",
+   "applies": "your own site sells to private buyers in another country than the firm's",
+   "not": "you sell at home only, or from one EU country to others for less than 10,000 EUR a year in all, or a store or a seller of record such as Paddle, Apple, Google or Steam sells for you",
+   "why": "in the EU it counts only from the next quarter",
+   "by": "the first parcel or sale abroad",
+   "ask": "today",
+   "minutes": 120,
+   "wait": {
+    "days": [
+     1,
+     92
+    ],
+    "words": "up to three months in the EU"
+   },
+   "cost": "none stated; an agent, if you need one, has a price",
+   "stop": "one price, agreed first",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "the tax office, and your bookkeeper",
+   "without": "I build it for your own country and leave the others switched off",
+   "none": {
+    "covers": "all",
+    "way": "sell at home only at first"
+   },
+   "recommend": "in the EU, the one registration that serves all its countries",
+   "steps": [
+    {
+     "do": "Ask your bookkeeper which countries need a number, and read the EU's page.",
+     "open": "https://vat-one-stop-shop.ec.europa.eu/one-stop-shop/register-oss_en"
+    },
+    {
+     "do": "For parcels to the UK: read when a number is needed there.",
+     "open": "https://www.gov.uk/guidance/vat-and-overseas-goods-sold-directly-to-customers-in-the-uk"
+    }
+   ],
+   "done": "you have the number in writing",
+   "facts": [
+    "eu-vat-small",
+    "eu-oss",
+    "eu-oss-start",
+    "gov-uk-vat-parcels",
+    "gov-uk-vat"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "goods-list",
+   "kinds": [
+    "shop"
+   ],
+   "title": "What you sell: names, prices, weights, photos",
+   "short": "a list of your goods",
+   "act": "fill in one sheet, a row for each thing: price, size, weight, how many you have, and its photos in one folder",
+   "applies": "always",
+   "not": "a list with all of it exists: then hand that over as it is",
+   "why": "only you have it, and the shop shows nothing else",
+   "by": "the first look with real goods",
+   "ask": "week",
+   "minutes": 120,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there as soon as you finish it"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I use three made-up goods, marked as examples",
+   "none": {
+    "covers": "part",
+    "way": "start with the three you sell most"
+   },
+   "recommend": "the ten you sell most first, about 10 minutes each",
+   "steps": [
+    {
+     "do": "In the folder of this project: open the sheet I made and fill in a row for each.",
+     "hint": "Name, price with tax, weight with its packing, what is in it, how many you have. Photos: three each, taken by daylight."
+    }
+   ],
+   "done": "the sheet has a row for each, and the photos open",
+   "facts": [],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "packaging",
+   "kinds": [
+    "shop"
+   ],
+   "title": "Packaging registers, for each country you send to",
+   "short": "packaging registers",
+   "act": "enter the firm in the register of each country you send to",
+   "applies": "you send packed goods, and your own country or the buyers' has such a register: Germany and Poland do",
+   "not": "none of your countries has one",
+   "why": "you must be in it before the first parcel",
+   "by": "the first parcel",
+   "ask": "today",
+   "minutes": 45,
+   "wait": {
+    "days": [
+     1,
+     30
+    ],
+    "words": "30 days in Poland; Germany states no time"
+   },
+   "cost": "free in Germany, with a recycling fee by weight; 200 PLN a year in Poland",
+   "stop": "one payment a year",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "the office",
+   "without": "I leave that country switched off in the shop",
+   "none": {
+    "covers": "part",
+    "way": "do not send there yet"
+   },
+   "recommend": "your own country's first",
+   "steps": [
+    {
+     "do": "For Germany, read who must register and enter the firm.",
+     "open": "https://www.verpackungsregister.org/en/registration/find-out-about-registrations",
+     "hint": "From 26 December 2026 an EU firm that sends less than one tonne of packaging a year there needs no representative: do not buy one."
+    },
+    {
+     "do": "For Poland, hand in the form of the register called BDO.",
+     "open": "https://www.biznes.gov.pl/pl/portal/ou170"
+    }
+   ],
+   "done": "the firm's number in each register is here",
+   "facts": [
+    "lucid",
+    "pl-bdo",
+    "eu-packaging-rep"
+   ],
+   "local": [
+    "lucid",
+    "pl-bdo"
+   ],
+   "guess": [
+    "minutes",
+    "stop"
+   ]
+  },
+  {
+   "id": "parcels",
+   "kinds": [
+    "shop"
+   ],
+   "title": "An account for parcel labels",
+   "short": "parcel labels",
+   "act": "make a free account for printing parcel labels",
+   "applies": "you send goods by parcel",
+   "not": "people pick the goods up, or you have a contract with a carrier already",
+   "why": "an order becomes a label with one press, with no address typed wrong",
+   "by": "the first real parcel",
+   "ask": "live",
+   "minutes": 30,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there at once with no carrier contract of your own (a guess)",
+    "guess": true
+   },
+   "cost": "no monthly fee up to 20 parcels a month; you pay each label and its postage",
+   "stop": "no parcel, no postage",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I print a trial label with no postage on it",
+   "none": {
+    "covers": "all",
+    "way": "labels bought at the counter; the shop prints the address"
+   },
+   "recommend": "the free plan until you send more than 20 a month",
+   "steps": [
+    {
+     "do": "Look whether your country is served, then make the free account.",
+     "open": "https://www.sendcloud.com/pricing/"
+    }
+   ],
+   "done": "the account is open and knows your carrier",
+   "facts": [
+    "sendcloud-price"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "law-read",
+   "kinds": [
+    "shop",
+    "web-service",
+    "ai-assistant",
+    "phone-app"
+   ],
+   "title": "Somebody who knows the law reads the small print",
+   "short": "a person of law",
+   "act": "send my drafts of the legal pages to a person of law",
+   "applies": "strangers pay, or it keeps other firms' customers",
+   "not": "friends only, or it takes no money and keeps no names",
+   "why": "the words bind you, not me",
+   "by": "the first stranger who pays",
+   "ask": "live",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     7,
+     14
+    ],
+    "words": "one to two weeks (a guess)",
+    "guess": true
+   },
+   "cost": "not known: one price for all pages",
+   "stop": "agree on it before they start",
+   "wall": [
+    "consent",
+    "money"
+   ],
+   "yes": "the person of law",
+   "without": "the drafts stand on the trial version, marked as drafts",
+   "none": {
+    "covers": "part",
+    "way": "the drafts go live as they are, and you take that risk knowingly"
+   },
+   "recommend": "yes, once, two weeks before the first stranger pays",
+   "steps": [
+    {
+     "do": "By mail to a person of law: send the three drafts and ask for one price.",
+     "hint": "I write the drafts and the mail."
+    }
+   ],
+   "done": "their corrections are here",
+   "local": [],
+   "facts": [
+    "gdpr-13",
+    "gdpr-28"
+   ],
+   "guess": [
+    "minutes",
+    "wait",
+    "cost"
+   ]
+  },
+  {
+   "id": "eu-person",
+   "kinds": [
+    "shop",
+    "web-service",
+    "phone-app"
+   ],
+   "title": "Somebody in the EU who answers for you there",
+   "short": "somebody in the EU",
+   "act": "name somebody in the EU who answers for people's data there",
+   "applies": "the firm is outside the EU and sells to people inside it all the time",
+   "not": "the firm is in the EU, or does not sell there, or only now and then",
+   "why": "a firm outside the EU that serves people there must name one",
+   "by": "the first customers in the EU",
+   "ask": "live",
+   "minutes": 30,
+   "wait": {
+    "days": [
+     5,
+     5
+    ],
+    "words": "about a week (a guess)",
+    "guess": true
+   },
+   "cost": "a yearly fee: ask for it before you sign",
+   "stop": "one fee a year",
+   "wall": [
+    "consent",
+    "money"
+   ],
+   "yes": "the firm or person you name",
+   "without": "I leave the EU switched off",
+   "none": {
+    "covers": "all",
+    "way": "leave the EU out at first"
+   },
+   "recommend": "a firm that does this, where your customers are",
+   "steps": [
+    {
+     "do": "Read when one is needed, then say whether you want the EU from the start.",
+     "open": "https://gdpr-info.eu/art-27-gdpr/"
+    }
+   ],
+   "done": "you have their written yes, with name and address",
+   "facts": [
+    "gdpr-27"
+   ],
+   "guess": [
+    "minutes",
+    "wait",
+    "cost"
+   ]
+  },
+  {
+   "id": "second-copy",
+   "kinds": [
+    "web-service",
+    "inside-tool",
+    "data-pipeline",
+    "ai-assistant",
+    "shop"
+   ],
+   "title": "A second place for the nightly copy",
+   "short": "a second place for the copies",
+   "act": "make a free account at Backblaze, away from the first host",
+   "applies": "it keeps data nobody could type in again, and the first host is its only place",
+   "not": "its home keeps its own daily copies and I put one on your computer each week",
+   "why": "if the first host closes the account, the copies there are gone too",
+   "by": "the first real data in it",
+   "ask": "live",
+   "minutes": 15,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there at once (a guess)",
+    "guess": true
+   },
+   "cost": "free up to 10 GB, then from 6.95 USD a month for a TB, before tax",
+   "stop": "you set the daily limit to the lowest",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "the copy goes to this computer",
+   "none": {
+    "covers": "part",
+    "way": "a copy on this computer each week"
+   },
+   "recommend": "yes, once real data is in it",
+   "key": "you put its key into the host's own page for secrets, never into this chat, a room or AIsle",
+   "steps": [
+    {
+     "do": "Make the account and set the daily limit.",
+     "open": "https://www.backblaze.com/sign-up/cloud-storage"
+    }
+   ],
+   "done": "one trial file went there and came back",
+   "facts": [
+    "backblaze-price",
+    "backblaze-caps"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "code-copy",
+   "kinds": [
+    "booking",
+    "shop",
+    "web-service",
+    "phone-app",
+    "game",
+    "inside-tool",
+    "ai-assistant",
+    "data-pipeline",
+    "add-on"
+   ],
+   "title": "A second place for the project itself",
+   "short": "a second place for the project",
+   "act": "make a free account at GitHub, so that the project is not only on this computer",
+   "applies": "more than one person or computer works on it, or it will take weeks and nothing copies this computer",
+   "not": "the project has such a place, or this computer is copied every day",
+   "why": "if this computer breaks, the work is gone with it",
+   "by": "the end of the first week",
+   "ask": "week",
+   "minutes": 10,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there at once (a guess)",
+    "guess": true
+   },
+   "cost": "free",
+   "stop": "yes: with no way to pay on file it stops, it never bills",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I keep a second copy in another folder of this computer",
+   "none": {
+    "covers": "part",
+    "way": "a copy on a stick or a second disk, once a week"
+   },
+   "recommend": "yes, free and private, with no payment card on it",
+   "steps": [
+    {
+     "do": "Make the free account, with no payment card.",
+     "open": "https://github.com/signup"
+    },
+    {
+     "do": "In this chat: say done, and I open the page where you press Authorize."
+    }
+   ],
+   "done": "today's files stand there",
+   "facts": [
+    "github-actions"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "name",
+   "kinds": [
+    "phone-app",
+    "game",
+    "web-service",
+    "shop",
+    "add-on"
+   ],
+   "title": "The name people will see",
+   "short": "the name",
+   "act": "choose one of the names I look up for you",
+   "applies": "the goal gives it no name yet, or nobody looked whether the name is taken",
+   "not": "it has a name and it is free",
+   "why": "a name that belongs to somebody else has to be changed after everybody knows it",
+   "by": "the store page or the web address",
+   "ask": "week",
+   "minutes": 10,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "your word"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "judgment"
+   ],
+   "yes": "nobody",
+   "without": "I use a working name that is easy to change",
+   "none": {
+    "covers": "all",
+    "way": "I take the one I recommend"
+   },
+   "recommend": "a name whose web address is free and that no store shows already",
+   "steps": [
+    {
+     "do": "In this chat: say which of the three names you want.",
+     "hint": "I look in the stores, the web addresses and the trademark lists first, and say what I found."
+    }
+   ],
+   "done": "you said the name, and the search for it is written down",
+   "facts": [],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "apple-account",
+   "kinds": [
+    "phone-app"
+   ],
+   "title": "Your Apple developer account",
+   "short": "an Apple account",
+   "act": "join Apple's developer program, as yourself or as the firm",
+   "applies": "it should be in the iPhone store",
+   "not": "Android only, or a page in the browser is enough",
+   "why": "no iPhone can try the app without it",
+   "by": "the first try on somebody else's iPhone",
+   "ask": "today",
+   "minutes": 40,
+   "wait": {
+    "days": null,
+    "words": "no time stated by Apple"
+   },
+   "cost": "99 USD a year, before tax",
+   "stop": "switch the renewal off to end it",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "Apple, which checks who you are",
+   "without": "I build it and try it in a pretend iPhone and on Android",
+   "none": {
+    "covers": "part",
+    "way": "Android first, or a web page that also works on an iPhone"
+   },
+   "recommend": "as the firm if you have one: a person's own legal name stands in the store",
+   "steps": [
+    {
+     "do": "Make an Apple Account in your legal name and switch on its second sign-in check.",
+     "open": "https://account.apple.com/",
+     "hint": "It works in a browser. No page I read says whether that is enough without an Apple device: if it asks for one, borrow one for ten minutes."
+    },
+    {
+     "do": "Join as yourself or as the firm, and pay.",
+     "open": "https://developer.apple.com/programs/enroll/",
+     "hint": "Use your legal name exactly: a nickname delays it. No P.O. box. A firm needs its business number first."
+    },
+    {
+     "do": "When it is open, and Expo hands the app in: make the upload key and give it to Expo.",
+     "open": "https://docs.expo.dev/submit/ios/",
+     "hint": "It goes into Expo's own page, never into AIsle. Only the holder of the account can make it."
+    }
+   ],
+   "done": "the account page says the membership is active",
+   "facts": [
+    "apple-enroll",
+    "apple-duns",
+    "apple-review",
+    "expo-apple-key"
+   ],
+   "guess": [
+    "minutes"
+   ],
+   "key": "you make the upload key in this account and give it to Expo's own page, never to this chat, a room or AIsle"
+  },
+  {
+   "id": "google-account",
+   "kinds": [
+    "phone-app"
+   ],
+   "title": "Your Google Play developer account",
+   "short": "a Google Play account",
+   "act": "open a Google Play developer account, as yourself or as the firm",
+   "applies": "it should be in the Android store",
+   "not": "iPhone only, or a page in the browser is enough",
+   "why": "Google checks who you are first; a person's new account then owes a two-week test",
+   "by": "the first test with other people",
+   "ask": "today",
+   "minutes": 40,
+   "wait": {
+    "days": null,
+    "words": "no time stated by Google"
+   },
+   "cost": "25 USD, once",
+   "stop": "paid once, nothing more",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "Google, which checks who you are",
+   "without": "I build it and try it on an Android phone over a cable",
+   "none": {
+    "covers": "part",
+    "way": "iPhone first, or a web page that also works on a phone"
+   },
+   "recommend": "as the firm if you have one, which spares you that test",
+   "steps": [
+    {
+     "do": "Open the account and pay once, with your ID, your card and an Android phone at hand.",
+     "open": "https://play.google.com/console/signup",
+     "hint": "ID and card in your own legal name. A person who earns money with the app is shown there with the full address."
+    },
+    {
+     "do": "When it is open, and Expo hands the app in: make the upload key and give it to Expo.",
+     "open": "https://docs.expo.dev/submit/android/",
+     "hint": "It goes into Expo's own page, never into AIsle."
+    }
+   ],
+   "done": "the account page says your identity is confirmed",
+   "facts": [
+    "google-play-account",
+    "google-play-company",
+    "google-play-testers",
+    "expo-google-key"
+   ],
+   "guess": [
+    "minutes"
+   ],
+   "key": "you make the upload key in this account and give it to Expo's own page, never to this chat, a room or AIsle"
+  },
+  {
+   "id": "firm-number",
+   "kinds": [
+    "phone-app",
+    "add-on"
+   ],
+   "title": "The firm's business number (D-U-N-S)",
+   "short": "a business number",
+   "act": "ask for the firm's D-U-N-S number",
+   "applies": "a firm, and not a person, opens the store account",
+   "not": "you open it as yourself, or the firm has its number already",
+   "why": "both phone stores ask a firm for it before anything else",
+   "by": "opening the store accounts",
+   "ask": "today",
+   "minutes": 20,
+   "wait": {
+    "days": [
+     5,
+     30
+    ],
+    "words": "Apple says up to 5 business days and 2 more, Google says up to 30 days"
+   },
+   "cost": "free",
+   "stop": "nothing to pay; ignore offers to sell you a faster one",
+   "wall": [
+    "hands"
+   ],
+   "yes": "the office that gives it out",
+   "without": "I build on; only the store accounts wait",
+   "none": {
+    "covers": "all",
+    "way": "open the accounts as yourself, with your own name shown"
+   },
+   "recommend": "today, since both store accounts wait for it",
+   "steps": [
+    {
+     "do": "Look whether the firm has one, and ask for it if not.",
+     "open": "https://developer.apple.com/help/account/membership/D-U-N-S"
+    }
+   ],
+   "done": "the store's form accepts the number",
+   "facts": [
+    "apple-duns",
+    "google-play-company"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "testers",
+   "kinds": [
+    "phone-app"
+   ],
+   "title": "Twelve people with Android phones, for two weeks",
+   "short": "twelve testers",
+   "act": "ask fifteen people with Android phones to try it for two weeks, and for the address each uses in the store",
+   "applies": "the Google account is a person's, not a firm's",
+   "not": "a firm's account, or iPhone only",
+   "why": "Google lets a person's new account into the store only after that test",
+   "by": "the first version that can be tried",
+   "ask": "week",
+   "minutes": 120,
+   "wait": {
+    "days": [
+     14,
+     21
+    ],
+    "words": "14 days in a row, then up to 7 for Google's answer"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "consent"
+   ],
+   "yes": "the twelve people",
+   "without": "I build on; only the opening in the Android store waits",
+   "none": {
+    "covers": "part",
+    "way": "a firm's account needs no such test, or open on the iPhone first"
+   },
+   "recommend": "fifteen, since twelve must stay",
+   "steps": [
+    {
+     "do": "By message to fifteen people: ask who has an Android phone and would try it.",
+     "hint": "I write the message. You need the mail address of each one's Google account; keep the list yourself."
+    }
+   ],
+   "done": "fifteen people said yes, and you have the address each uses in the store",
+   "facts": [
+    "google-play-testers"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "test-phones",
+   "kinds": [
+    "phone-app"
+   ],
+   "title": "A real iPhone and a real Android phone",
+   "short": "test phones",
+   "act": "say which phones you can lay your hands on",
+   "applies": "always, for the stores it goes to",
+   "not": "you said which you have",
+   "why": "a pretend phone shows neither the camera nor the messages",
+   "by": "the first version that can be tried",
+   "ask": "week",
+   "minutes": 5,
+   "wait": {
+    "days": [
+     0,
+     5
+    ],
+    "words": "a few days, if you buy a used one (a guess)",
+    "guess": true
+   },
+   "cost": "none for a borrowed phone",
+   "stop": "paid once, if at all",
+   "wall": [
+    "hands"
+   ],
+   "yes": "whoever lends one",
+   "without": "I try it in pretend phones on this computer",
+   "none": {
+    "covers": "part",
+    "way": "borrow one for an afternoon"
+   },
+   "recommend": "borrow it, or find a friend who tries the app",
+   "steps": [
+    {
+     "do": "In this chat: say which phones you have, and how old they are."
+    }
+   ],
+   "done": "you know whose phone it is, and when I get a look at it",
+   "facts": [
+    "google-play-account"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "app-money",
+   "kinds": [
+    "phone-app"
+   ],
+   "title": "Where the app's money goes",
+   "short": "the stores' selling papers",
+   "act": "sign Apple's and Google's selling papers, with your bank and tax data",
+   "applies": "the app, or something in it, costs money",
+   "not": "it is free and sells nothing",
+   "why": "Apple takes no paid app until the paper is active",
+   "by": "the first real trial of buying",
+   "ask": "week",
+   "minutes": 90,
+   "wait": {
+    "days": null,
+    "words": "no time stated by either"
+   },
+   "cost": "up to 15% of each sale, for a small firm",
+   "stop": "no sale, no cost",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "Apple and Google",
+   "without": "I build with pretend purchases",
+   "none": {
+    "covers": "part",
+    "way": "a free app first"
+   },
+   "recommend": "as soon as the accounts are open",
+   "steps": [
+    {
+     "do": "Sign the agreement for paid apps and fill in the bank and tax forms yourself.",
+     "open": "https://developer.apple.com/help/app-store-connect/manage-agreements/sign-and-update-agreements"
+    },
+    {
+     "do": "Join Apple's programme for small firms.",
+     "open": "https://developer.apple.com/app-store/small-business-program/"
+    },
+    {
+     "do": "Make Google's payments profile in the Play Console.",
+     "open": "https://play.google.com/console"
+    }
+   ],
+   "done": "the stores say the paper is active",
+   "facts": [
+    "apple-paid-apps",
+    "apple-small-business",
+    "google-play-fees"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "app-builder",
+   "kinds": [
+    "phone-app"
+   ],
+   "title": "The place that builds the app and hands it in",
+   "short": "a place that builds the app",
+   "act": "make a free account at Expo, which builds the app and hands it in",
+   "applies": "there is no Mac here, or you want new versions handed in without your hands",
+   "not": "a Mac is here and you hand each version in yourself",
+   "why": "an iPhone app cannot be built on a Windows computer",
+   "by": "the first iPhone build",
+   "ask": "week",
+   "minutes": 30,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there at once"
+   },
+   "cost": "free for 15 Android and 15 iPhone builds a month",
+   "stop": "then it waits for the next month and bills nothing",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I build the Android version on this computer",
+   "none": {
+    "covers": "part",
+    "way": "a Mac you can borrow"
+   },
+   "recommend": "the free plan",
+   "steps": [
+    {
+     "do": "Make the free account.",
+     "open": "https://expo.dev/signup"
+    }
+   ],
+   "done": "the account is open and knows the project",
+   "facts": [
+    "expo-price"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "store-forms",
+   "kinds": [
+    "phone-app"
+   ],
+   "title": "The stores' questions about your app",
+   "short": "the stores' questions",
+   "act": "read my answers to the stores' questions and hand them in",
+   "applies": "always, for a store",
+   "not": "it goes to no store",
+   "why": "they are your promise: the age it is for, what data it keeps, and whether you are a trader",
+   "by": "the opening in the store",
+   "ask": "live",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     1,
+     7
+    ],
+    "words": "Apple answers 90% within 48 hours, Google usually within 7 days"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands",
+    "judgment"
+   ],
+   "yes": "Apple and Google",
+   "without": "I fill all of it in, ready for you to read",
+   "none": {
+    "covers": "nothing",
+    "way": "there is no way round it"
+   },
+   "recommend": "in one sitting, a week before you want to open",
+   "steps": [
+    {
+     "do": "Read my answers in the App Store's forms and press submit.",
+     "open": "https://appstoreconnect.apple.com/",
+     "hint": "A trader's address, phone and mail are shown to people in the EU."
+    },
+    {
+     "do": "Do the same in the Play Console.",
+     "open": "https://play.google.com/console",
+     "hint": "It also asks for a page where people can have their account deleted. I make that page."
+    }
+   ],
+   "done": "both stores say the forms are complete",
+   "facts": [
+    "apple-trader",
+    "apple-review",
+    "google-play-delete",
+    "google-play-testers"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "steam-account",
+   "kinds": [
+    "game"
+   ],
+   "title": "Steam's papers and the fee for the game",
+   "short": "Steam's papers",
+   "act": "join Steam as a seller: your ID, bank, tax data and the fee",
+   "applies": "it should be sold or given away on Steam",
+   "not": "it goes to itch.io, a phone or a page in the browser only",
+   "why": "without it nothing can be sold there",
+   "by": "about seven weeks before the day it should be out",
+   "ask": "today",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     15,
+     30
+    ],
+    "words": "15 to 30 days for the papers, then the game's page"
+   },
+   "cost": "100 USD once, before tax",
+   "stop": "given back after 1,000 USD of sales",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "Valve, which owns Steam",
+   "without": "I build the whole game; only its opening on Steam waits",
+   "none": {
+    "covers": "part",
+    "way": "itch.io first: it is free and asks for no papers before an upload"
+   },
+   "recommend": "today, under the name on your ID",
+   "steps": [
+    {
+     "do": "Read what they ask for, then start the papers.",
+     "open": "https://partner.steamgames.com/steamdirect",
+     "hint": "The bank account must carry the same legal name as the papers. Your bank and tax numbers go into their page only."
+    }
+   ],
+   "done": "the account page says the papers are accepted and the game has its own number",
+   "facts": [
+    "steam-direct",
+    "steam-fee",
+    "steam-release"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "steam-page",
+   "kinds": [
+    "game"
+   ],
+   "title": "The game's page on Steam",
+   "short": "a page on Steam",
+   "act": "read the page I write for it, answer Steam's questions and hand it in",
+   "applies": "it goes to Steam",
+   "not": "it does not",
+   "why": "it has to be public for two weeks before the first sale",
+   "by": "three weeks before the release",
+   "ask": "live",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     17,
+     21
+    ],
+    "words": "3 to 5 business days for their look, then at least 14 days"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands",
+    "judgment"
+   ],
+   "yes": "Valve, which owns Steam",
+   "without": "I make the page's words, pictures and film ready",
+   "none": {
+    "covers": "nothing",
+    "way": "there is no way round it on Steam"
+   },
+   "recommend": "as soon as there are five good pictures",
+   "steps": [
+    {
+     "do": "Read the page and the answers I prepared, then press submit.",
+     "open": "https://partner.steamgames.com/doc/store/releasing",
+     "hint": "They ask which pictures, sounds and words an AI made. The answer is your promise, so read it."
+    }
+   ],
+   "done": "Steam says the page is accepted",
+   "facts": [
+    "steam-release",
+    "steam-survey",
+    "steam-direct"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "players",
+   "kinds": [
+    "game"
+   ],
+   "title": "Five people who play it while nobody helps them",
+   "short": "five players",
+   "act": "ask five people who play such games for half an hour each",
+   "applies": "always",
+   "not": "it is a present for one person",
+   "why": "only somebody new shows where the game is not understood or no fun",
+   "by": "the first level that can be played",
+   "ask": "week",
+   "minutes": 150,
+   "wait": {
+    "days": [
+     7,
+     14
+    ],
+    "words": "one to two weeks to find them (a guess)",
+    "guess": true
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "consent"
+   ],
+   "yes": "the five people",
+   "without": "I play it by program and find what breaks, not what is dull",
+   "none": {
+    "covers": "part",
+    "way": "a free playtest on Steam later, with strangers"
+   },
+   "recommend": "people who do not know you well: friends are too kind",
+   "steps": [
+    {
+     "do": "By message to five people: ask for half an hour, and say you will only watch.",
+     "hint": "I write the message and a sheet for what you see."
+    }
+   ],
+   "done": "five people said yes, each with a day",
+   "facts": [
+    "steam-playtest"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "weak-computer",
+   "kinds": [
+    "game"
+   ],
+   "title": "One old, weak computer to try the game on",
+   "short": "an old computer",
+   "act": "say which old computer you can borrow for an evening",
+   "applies": "strangers with any computer will play it",
+   "not": "it runs in the browser or on a phone, or for you alone",
+   "why": "a game that is smooth here can stutter on half of the players' computers",
+   "by": "a month before the release",
+   "ask": "live",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     0,
+     5
+    ],
+    "words": "a few days (a guess)",
+    "guess": true
+   },
+   "cost": "none if you borrow it",
+   "stop": "paid once, if at all",
+   "wall": [
+    "hands"
+   ],
+   "yes": "whoever lends it",
+   "without": "I measure on this computer with the brakes on",
+   "none": {
+    "covers": "part",
+    "way": "ask one of the five players who has an old one"
+   },
+   "recommend": "borrow one that is about five years old",
+   "steps": [
+    {
+     "do": "In this chat: say what kind of old computer you can get."
+    }
+   ],
+   "done": "you know whose it is, and when I get an hour with it",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "art-rights",
+   "kinds": [
+    "game",
+    "phone-app",
+    "web-service",
+    "shop"
+   ],
+   "title": "Proof that music, pictures and names may be used",
+   "short": "proof of rights",
+   "act": "get a written yes for each thing somebody else made",
+   "applies": "you bring something somebody else made",
+   "not": "everything in it is made for it, or comes with a licence I wrote down",
+   "why": "a store takes it down when somebody else owns a part",
+   "by": "the first public version",
+   "ask": "week",
+   "minutes": 20,
+   "wait": {
+    "days": [
+     0,
+     14
+    ],
+    "words": "days to weeks for a written yes (a guess)",
+    "guess": true
+   },
+   "cost": "what they ask for it",
+   "stop": "one price, agreed first",
+   "wall": [
+    "consent"
+   ],
+   "yes": "whoever made it",
+   "without": "I use stand-ins that are free to use",
+   "none": {
+    "covers": "all",
+    "way": "the stand-ins stay, or I make new ones"
+   },
+   "recommend": "before their work goes in, also from a friend",
+   "steps": [
+    {
+     "do": "In this chat: name each thing you bring and who made it.",
+     "hint": "I write the letter that asks for a written yes."
+    }
+   ],
+   "done": "every part has its maker and its yes in one list",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "own-files",
+   "kinds": [
+    "game",
+    "phone-app",
+    "web-service",
+    "booking"
+   ],
+   "title": "What you or a friend made: pictures, music, texts",
+   "short": "your own pictures and music",
+   "act": "put the pictures, the music and the texts you want in it into one folder",
+   "applies": "you or somebody you know makes a part of it",
+   "not": "you leave the look to me",
+   "why": "nobody else can make them, and they are often the longest work of all",
+   "by": "the first version that should look like yours",
+   "ask": "week",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     0,
+     30
+    ],
+    "words": "as long as it takes to make them (a guess)",
+    "guess": true
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "whoever made them",
+   "without": "I put simple stand-ins in their place",
+   "none": {
+    "covers": "part",
+    "way": "the stand-ins stay"
+   },
+   "recommend": "the few for the first version before all others",
+   "steps": [
+    {
+     "do": "On this computer: put them into the folder I name, one file for each.",
+     "hint": "I give you the list with the sizes. With somebody else's work comes their written yes."
+    }
+   ],
+   "done": "the files for the first version are there, and they open",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "itch-account",
+   "kinds": [
+    "game"
+   ],
+   "title": "A place for the free trial version",
+   "short": "an itch.io account",
+   "act": "make a free account at itch.io",
+   "applies": "people should try it in the browser or before Steam",
+   "not": "no trial version is wanted",
+   "why": "strangers can play it there months before Steam",
+   "by": "the first level that can be played",
+   "ask": "week",
+   "minutes": 10,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there at once; no approval is named on its page"
+   },
+   "cost": "free; you choose which share of sales they get",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I put it up at a private address for your five players",
+   "none": {
+    "covers": "all",
+    "way": "the private address"
+   },
+   "recommend": "yes, once the first level is good",
+   "steps": [
+    {
+     "do": "Make the free account as a maker.",
+     "open": "https://itch.io/register"
+    }
+   ],
+   "done": "the account is open",
+   "facts": [
+    "itch-faq"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "old-lists",
+   "kinds": [
+    "inside-tool",
+    "booking"
+   ],
+   "title": "The lists you use today, just as they are",
+   "short": "the lists of today",
+   "act": "put the spreadsheets, forms and notes you use today into one folder on this computer",
+   "applies": "it replaces something: a spreadsheet, a paper form, a group chat",
+   "not": "nothing exists today",
+   "why": "they show what the tool has to do",
+   "by": "the first job that decides what is kept",
+   "ask": "today",
+   "minutes": 30,
+   "wait": {
+    "days": [
+     0,
+     3
+    ],
+    "words": "a day or so, until whoever keeps them hands them over (a guess)",
+    "guess": true
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "whoever keeps them today",
+   "without": "I guess the columns from what you told me, and may build some of it twice",
+   "none": {
+    "covers": "part",
+    "way": "ten minutes in which you show me one page of it"
+   },
+   "recommend": "today, messy as they are: cleaning them hides what matters",
+   "steps": [
+    {
+     "do": "On this computer: copy the last month of them into the folder I name.",
+     "hint": "They stay on this computer. Take out what nobody needs: birth dates, bank numbers, notes on people's health."
+    }
+   ],
+   "done": "the lists are in the folder, and I can read them",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "start-entries",
+   "kinds": [
+    "booking",
+    "inside-tool"
+   ],
+   "title": "What already stands in your book for after the start",
+   "short": "what stands in your book already",
+   "act": "put in every booking or entry that is already there for the days after the start",
+   "applies": "a book, a list or another program already holds entries for the days after it opens",
+   "not": "you start with nothing booked or written",
+   "why": "a time that is taken on paper would be offered as free",
+   "by": "the day it opens",
+   "ask": "live",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there as soon as you finish"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "it runs beside the book, and nobody outside sees it",
+   "none": {
+    "covers": "part",
+    "way": "open from a day on which nothing is booked yet"
+   },
+   "recommend": "the evening before it opens, and from then on each new one goes in there first",
+   "steps": [
+    {
+     "do": "In the tool: type each one in, from the opening day on.",
+     "hint": "Then we count both together."
+    }
+   ],
+   "done": "the number in the tool and in the book is the same",
+   "facts": [],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "people-lists",
+   "kinds": [
+    "inside-tool"
+   ],
+   "title": "Who will use it, and the lists they pick from",
+   "short": "your people and your lists",
+   "act": "put two lists into one folder: your people, each with a phone number or mail, and what they pick from",
+   "applies": "each person gets a way in of their own, or picks from a list of sites, customers or machines",
+   "not": "one person uses it",
+   "why": "without it one place ends up with five names",
+   "by": "the first colleague who tries it",
+   "ask": "week",
+   "minutes": 20,
+   "wait": {
+    "days": [
+     0,
+     1
+    ],
+    "words": "a day at most (a guess)",
+    "guess": true
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I use made-up people and places",
+   "none": {
+    "covers": "part",
+    "way": "each types names in, and somebody tidies up later"
+   },
+   "recommend": "with the language each reads best",
+   "steps": [
+    {
+     "do": "On this computer: put both lists into the folder I name.",
+     "hint": "For each person a way to reach them alone, the language they read best and the phone they have. The names stay on this computer: they never go into the plan or a room."
+    }
+   ],
+   "done": "both lists are in the folder, and I can read them",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "outside-office",
+   "kinds": [
+    "inside-tool",
+    "data-pipeline"
+   ],
+   "title": "The form your bookkeeper or payroll office wants",
+   "short": "the office that gets the result",
+   "act": "ask them for their form, what each column means, and by which day",
+   "applies": "somebody outside the firm works on with what it makes",
+   "not": "the result stays inside",
+   "why": "their form decides what people are asked from the start",
+   "by": "the first job that decides what is kept",
+   "ask": "today",
+   "minutes": 20,
+   "wait": {
+    "days": [
+     3,
+     10
+    ],
+    "words": "three to ten days for their answer (a guess)",
+    "guess": true
+   },
+   "cost": "not known: ask them first",
+   "stop": "one price, agreed first",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "that office",
+   "without": "I make an ordinary spreadsheet file",
+   "none": {
+    "covers": "part",
+    "way": "an ordinary spreadsheet they type in from"
+   },
+   "recommend": "today, with a file they accepted last month",
+   "steps": [
+    {
+     "do": "By mail to the office: ask for an example of a file they can read.",
+     "hint": "I write the mail. Ask for one with made-up names."
+    }
+   ],
+   "done": "their form is here, with their words on each column",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "staff-told",
+   "kinds": [
+    "inside-tool",
+    "data-pipeline",
+    "ai-assistant"
+   ],
+   "title": "Tell the people whose data it holds",
+   "short": "telling your people",
+   "act": "tell your people what it keeps about them, why, for how long, and who sees it",
+   "applies": "it keeps something about the people who work for you: hours, places, names, results",
+   "not": "it holds goods and dates only, or it is used by you alone",
+   "why": "they have a right to know first",
+   "by": "the first real name in it",
+   "ask": "week",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     7,
+     30
+    ],
+    "words": "one to four weeks where there is a works council (a guess)",
+    "guess": true
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "consent"
+   ],
+   "yes": "your people, and the works council where there is one",
+   "without": "I build it with made-up names",
+   "none": {
+    "covers": "part",
+    "way": "leave out what shows how one person works"
+   },
+   "recommend": "this week, on one page in plain words",
+   "steps": [
+    {
+     "do": "At the next team meeting: read out the page I wrote and ask what worries them.",
+     "hint": "I write it in the languages they read. Where there is a works council, ask it before the start."
+    }
+   ],
+   "done": "you say they were told, and the page hangs where they see it",
+   "facts": [
+    "betrvg-87",
+    "gdpr-13"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "work-sign-in",
+   "kinds": [
+    "inside-tool",
+    "add-on",
+    "ai-assistant"
+   ],
+   "title": "Your IT lets people sign in with their work account",
+   "short": "your IT's yes to signing in",
+   "act": "ask whoever runs your firm's Microsoft or Google accounts to allow the tool",
+   "applies": "people should sign in with the account they have at work, and somebody else runs those accounts",
+   "not": "you run them yourself, or people sign in by a link in a mail",
+   "why": "in many firms only the administrator may allow a new program to use those accounts",
+   "by": "the first colleague who signs in",
+   "ask": "today",
+   "minutes": 15,
+   "wait": {
+    "days": null,
+    "words": "as fast as your IT is",
+    "guess": true
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "consent"
+   ],
+   "yes": "whoever runs the accounts",
+   "without": "people sign in by a link in a mail",
+   "none": {
+    "covers": "all",
+    "way": "the link in a mail stays"
+   },
+   "recommend": "today, since you do not decide how fast they answer",
+   "steps": [
+    {
+     "do": "By mail to your IT: ask them to allow the tool, with the short list of rights I wrote.",
+     "open": "https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/user-admin-consent-overview"
+    }
+   ],
+   "done": "your IT says yes in writing",
+   "facts": [
+    "entra-consent"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "team-try",
+   "kinds": [
+    "inside-tool"
+   ],
+   "title": "Fifteen minutes with the people who will use it",
+   "short": "time with the team",
+   "act": "let me have fifteen minutes with each team, on their own phones or computers",
+   "applies": "more than you will use it",
+   "not": "you are the only one",
+   "why": "a tool nobody tried first is soon left again",
+   "by": "the day it replaces the old way",
+   "ask": "live",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     1,
+     14
+    ],
+    "words": "until the next day the team is together (a guess)",
+    "guess": true
+   },
+   "cost": "their time",
+   "stop": "nothing to pay",
+   "wall": [
+    "consent"
+   ],
+   "yes": "your people",
+   "without": "I try it myself in the shoes of each of them",
+   "none": {
+    "covers": "part",
+    "way": "one person tries it for all, a week before the others"
+   },
+   "recommend": "one team first, the others a week later",
+   "steps": [
+    {
+     "do": "At the start of a shift: give each of them the address and watch without helping.",
+     "hint": "I make a sheet for what you see."
+    }
+   ],
+   "done": "everybody did the most common thing once without help",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "model-account",
+   "kinds": [
+    "ai-assistant"
+   ],
+   "title": "An account at the maker of the AI",
+   "short": "an account at the AI's maker",
+   "act": "make an account at the AI's maker, and buy the smallest credit",
+   "applies": "the product itself calls an AI",
+   "not": "it does not: the AI only builds it",
+   "why": "without it not one real answer can be tried",
+   "by": "the first real answer",
+   "ask": "today",
+   "minutes": 20,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there at once, with low limits at the start"
+   },
+   "cost": "5 USD in advance, before tax",
+   "stop": "with no credit it stops; leave topping up by itself off",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "nobody",
+   "without": "I build it with canned answers, and nothing about its quality is known",
+   "none": {
+    "covers": "nothing",
+    "way": "there is no way round it: the product is that AI"
+   },
+   "recommend": "5 USD, and a limit of 20 USD a month to begin with",
+   "key": "you put the key into the host's own page for secrets or into a file on this computer I name, never into this chat, a room or AIsle",
+   "steps": [
+    {
+     "do": "Make the account and buy the smallest credit.",
+     "open": "https://platform.claude.com/spending/billing",
+     "hint": "Leave topping up by itself switched off."
+    },
+    {
+     "do": "Set a monthly limit.",
+     "open": "https://platform.claude.com/spending/spend-limits"
+    },
+    {
+     "do": "In this chat: say done, and I tell you where the key goes.",
+     "hint": "It never goes into AIsle."
+    }
+   ],
+   "done": "the limit shows on the account's page",
+   "facts": [
+    "claude-credit",
+    "claude-limit",
+    "claude-price"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "true-pages",
+   "kinds": [
+    "ai-assistant"
+   ],
+   "title": "The pages it answers from, read and put right by you",
+   "short": "pages put right",
+   "act": "read the pages it will answer from and correct what is no longer true",
+   "applies": "it answers from your own texts",
+   "not": "it does not answer about your firm",
+   "why": "it repeats what stands there, wrong prices too",
+   "by": "the first answer a stranger gets",
+   "ask": "week",
+   "minutes": 240,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there as soon as you finish"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I build it on the pages as they are and list what they say twice in two ways",
+   "none": {
+    "covers": "part",
+    "way": "it answers only what the ten pages you have read say"
+   },
+   "recommend": "the ten pages people ask about most first",
+   "steps": [
+    {
+     "do": "In the folder of this project: open the list I made and mark each page right or wrong."
+    }
+   ],
+   "done": "each page has your mark and a date",
+   "facts": [],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "real-questions",
+   "kinds": [
+    "ai-assistant"
+   ],
+   "title": "Real questions, each with its right answer",
+   "short": "real questions",
+   "act": "collect the questions people really asked, and write the right answer beside each",
+   "applies": "strangers or colleagues will rely on its answers",
+   "not": "it is a toy for you",
+   "why": "they are the only way to know whether it answers rightly before it goes out",
+   "by": "the first measure of its answers",
+   "ask": "week",
+   "minutes": 180,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there as soon as you finish"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I make questions up from your pages, which proves little",
+   "none": {
+    "covers": "part",
+    "way": "twenty questions first, more from what people ask later"
+   },
+   "recommend": "twenty now and sixty in the end, from your mail and your telephone",
+   "steps": [
+    {
+     "do": "In the folder of this project: fill in the sheet, one question and one answer in a row.",
+     "hint": "Take names and phone numbers out."
+    }
+   ],
+   "done": "the sheet holds twenty questions with answers you stand behind",
+   "facts": [],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "your-rules",
+   "kinds": [
+    "inside-tool",
+    "web-service",
+    "ai-assistant",
+    "data-pipeline"
+   ],
+   "title": "Your own rules, with a few real cases",
+   "short": "your own rules",
+   "act": "write down how you decide it today, and add a few real cases with their result",
+   "applies": "it has to work out, choose or answer something the way you do it",
+   "not": "nothing in it goes by a rule of yours",
+   "why": "only you know them, and one wrong rule makes every result wrong",
+   "by": "the first real result",
+   "ask": "today",
+   "minutes": 45,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there as soon as you write it"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I use plain rules of my own, marked as such",
+   "none": {
+    "covers": "part",
+    "way": "I read the rules out of the cases, and you put them right"
+   },
+   "recommend": "in one go and untidy: photos of a notebook will do",
+   "steps": [
+    {
+     "do": "In this chat: write the rules as you would tell a new colleague, with the exceptions.",
+     "hint": "Take the names out of the cases first."
+    }
+   ],
+   "done": "the rules stand here, with three cases and their results",
+   "facts": [],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "expert-yes",
+   "kinds": [
+    "ai-assistant",
+    "web-service",
+    "data-pipeline"
+   ],
+   "title": "A yes from somebody who knows the trade",
+   "short": "a yes from the trade",
+   "act": "let somebody who knows the trade read thirty results and mark the wrong ones",
+   "applies": "it tells people something in your name: an answer, a plan, a number",
+   "not": "it only shows what people typed in themselves",
+   "why": "strangers rely on it, and only the trade sees what is wrong",
+   "by": "the opening",
+   "ask": "live",
+   "minutes": 60,
+   "wait": {
+    "days": [
+     1,
+     7
+    ],
+    "words": "up to a week (a guess)",
+    "guess": true
+   },
+   "cost": "none if it is you or your own people",
+   "stop": "agreed first with anybody else",
+   "wall": [
+    "judgment"
+   ],
+   "yes": "the one who reads them",
+   "without": "I test it against the cases I have, and it stays closed to strangers",
+   "none": {
+    "covers": "part",
+    "way": "it opens for the people you know first"
+   },
+   "recommend": "one person has the last word",
+   "steps": [
+    {
+     "do": "In the folder of this project: mark each of the thirty right or wrong, with the better words.",
+     "hint": "I make the sheet when it can answer. The wrong ones become tests."
+    }
+   ],
+   "done": "each of the thirty is marked, and you wrote yes",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait",
+    "cost"
+   ]
+  },
+  {
+   "id": "count-before",
+   "kinds": [
+    "booking",
+    "inside-tool",
+    "ai-assistant",
+    "data-pipeline"
+   ],
+   "title": "How it is today, counted for a week",
+   "short": "a count of today",
+   "act": "let somebody count for one ordinary week what the goal wants to change",
+   "applies": "the goal promises fewer, faster or more than today",
+   "not": "it compares nothing with today, or you have the number",
+   "why": "afterwards nobody can count how it was before",
+   "by": "the opening",
+   "ask": "week",
+   "minutes": 30,
+   "wait": {
+    "days": [
+     7,
+     7
+    ],
+    "words": "one ordinary week"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I build on: only the proof waits for it",
+   "none": {
+    "covers": "part",
+    "way": "your best guess, written down with its day"
+   },
+   "recommend": "one tick each time on a sheet, with no names",
+   "steps": [
+    {
+     "do": "At the place where it happens: make one tick each time, for five ordinary days.",
+     "hint": "I make the sheet. A week with a holiday in it does not count."
+    }
+   ],
+   "done": "the sheet has a number for each of the days",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "tell-people",
+   "kinds": [
+    "booking",
+    "shop",
+    "web-service",
+    "phone-app",
+    "ai-assistant"
+   ],
+   "title": "The word to the people it is for",
+   "short": "the word to your people",
+   "act": "tell the people who trust you that it is open, in your own name",
+   "applies": "the goal counts on people who have to hear of it first",
+   "not": "your own people use it, or they find it where they already are",
+   "why": "nobody uses what they never heard of",
+   "by": "the opening",
+   "ask": "live",
+   "minutes": 30,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there as soon as you say it"
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I make the words, the card and the picture ready",
+   "none": {
+    "covers": "part",
+    "way": "it opens quietly and grows slowly"
+   },
+   "recommend": "first where people ask you today: the counter, the telephone, the group",
+   "steps": [
+    {
+     "do": "In your own channels: give out the words and the picture I make for it.",
+     "hint": "Your voicemail and your entry on the map reach the most people for the least work."
+    }
+   ],
+   "done": "it is out in two places, and you say where",
+   "facts": [],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "data-doors",
+   "kinds": [
+    "data-pipeline"
+   ],
+   "title": "A look, and only a look, at your numbers",
+   "short": "a look at the numbers",
+   "act": "get me a way to read, and only read, each place they come from",
+   "applies": "always",
+   "not": "all of them are files on this computer",
+   "why": "it decides how I build it",
+   "by": "the job that reads the first real day",
+   "ask": "today",
+   "minutes": 120,
+   "wait": {
+    "days": null,
+    "words": "a shared sheet at once; a till or a bank not known",
+    "guess": true
+   },
+   "cost": "a shared sheet is free; a till may cost",
+   "stop": "agreed before you say yes",
+   "wall": [
+    "hands",
+    "consent"
+   ],
+   "yes": "the maker of each program",
+   "without": "I build against a made-up month",
+   "none": {
+    "covers": "part",
+    "way": "a file you save by hand each evening"
+   },
+   "recommend": "today, the slowest one first",
+   "key": "each key may only read, and you put it where I tell you on this computer, never into this chat, a room or AIsle",
+   "steps": [
+    {
+     "do": "By mail to each maker: ask for a daily file or a key that may only read.",
+     "hint": "I write the mails. Ask for the last eight weeks too: without them nobody sees whether a number is odd."
+    },
+    {
+     "do": "In each sheet: press Share and add the address I give you, as a reader.",
+     "hint": "It may look and not change."
+    }
+   ],
+   "done": "I can read each one, or their answer says when",
+   "facts": [
+    "google-sheets",
+    "sumup-read"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "numbers-mean",
+   "kinds": [
+    "data-pipeline"
+   ],
+   "title": "What each number means",
+   "short": "what the numbers mean",
+   "act": "go through my list of the numbers with your bookkeeper and say what each one holds",
+   "applies": "always",
+   "not": "such a list exists already",
+   "why": "with or without tax, before or after refunds: two right answers make two different numbers",
+   "by": "the first job that adds something up",
+   "ask": "today",
+   "minutes": 90,
+   "wait": {
+    "days": [
+     1,
+     7
+    ],
+    "words": "about a week until both of you have time (a guess)",
+    "guess": true
+   },
+   "cost": "your bookkeeper's hour",
+   "stop": "one hour",
+   "wall": [
+    "judgment",
+    "consent"
+   ],
+   "yes": "your bookkeeper",
+   "without": "I write down how I read each number and mark it as not agreed",
+   "none": {
+    "covers": "part",
+    "way": "you alone decide, and the bookkeeper reads the first month"
+   },
+   "recommend": "one hour together, this week",
+   "steps": [
+    {
+     "do": "With your bookkeeper: tick or correct each line of my list.",
+     "hint": "Tax in or out, refunds, vouchers, when a day ends."
+    }
+   ],
+   "done": "every line has a tick",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "alarm",
+   "kinds": [
+    "data-pipeline",
+    "inside-tool",
+    "web-service"
+   ],
+   "title": "A message to you when it stays silent",
+   "short": "an alarm",
+   "act": "make a free account at a service that writes to you when the nightly job does not report",
+   "applies": "something runs by itself and nobody looks at it every day",
+   "not": "its home already writes to you when it stops",
+   "why": "a job that stopped says nothing, and nothing looks like a quiet day",
+   "by": "the first night it runs by itself",
+   "ask": "live",
+   "minutes": 10,
+   "wait": {
+    "days": [
+     0,
+     0
+    ],
+    "words": "there at once (a guess)",
+    "guess": true
+   },
+   "cost": "free for 20 jobs",
+   "stop": "yes: the free plan bills nothing",
+   "wall": [
+    "hands"
+   ],
+   "yes": "nobody",
+   "without": "I look each morning, while this chat is open",
+   "none": {
+    "covers": "part",
+    "way": "a line in the daily mail that says it ran"
+   },
+   "recommend": "yes, and one trial alarm on the first day",
+   "steps": [
+    {
+     "do": "Make the free account with the mail address you read every day.",
+     "open": "https://healthchecks.io/accounts/signup/"
+    }
+   ],
+   "done": "a trial alarm, sent from its own page, reached your phone",
+   "facts": [
+    "healthchecks-price"
+   ],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  },
+  {
+   "id": "chrome-account",
+   "kinds": [
+    "add-on"
+   ],
+   "title": "The firm's account at the Chrome Web Store",
+   "short": "a Chrome store account",
+   "act": "open a Chrome Web Store account on a mail address of the firm",
+   "applies": "people use Chrome",
+   "not": "nobody does, or the firm's IT puts it on the computers itself",
+   "why": "that address can never be changed",
+   "by": "the first version for others",
+   "ask": "today",
+   "minutes": 45,
+   "wait": {
+    "days": [
+     1,
+     21
+    ],
+    "words": "their first look takes days, sometimes weeks"
+   },
+   "cost": "a fee, once; its page does not name the sum",
+   "stop": "paid once",
+   "wall": [
+    "hands",
+    "money"
+   ],
+   "yes": "Google",
+   "without": "I build it and load it by hand in your own browser",
+   "none": {
+    "covers": "part",
+    "way": "each of you loads it by hand, and again after each change"
+   },
+   "recommend": "today, and not on a person's own address",
+   "steps": [
+    {
+     "do": "Switch on two-step sign-in for that address, then register.",
+     "open": "https://developer.chrome.com/docs/webstore/register"
+    }
+   ],
+   "done": "the account can take a first item",
+   "facts": [
+    "chrome-account",
+    "chrome-2step",
+    "chrome-review"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "edge-account",
+   "kinds": [
+    "add-on"
+   ],
+   "title": "The firm's account for Microsoft Edge",
+   "short": "an Edge store account",
+   "act": "open Microsoft's developer account as the firm",
+   "applies": "people use Edge and cannot take the version from Chrome's store",
+   "not": "nobody uses Edge, or Chrome's store is enough for them",
+   "why": "checking a firm takes a few days to a few weeks",
+   "by": "the first version for people on Edge",
+   "ask": "today",
+   "minutes": 45,
+   "wait": {
+    "days": [
+     2,
+     21
+    ],
+    "words": "a few days to a few weeks for a firm"
+   },
+   "cost": "free",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "Microsoft, which asks somebody in the firm",
+   "without": "I load it by hand in your own browser",
+   "none": {
+    "covers": "all",
+    "way": "people on Edge take it from Chrome's store"
+   },
+   "recommend": "today, since the check of a firm can take weeks",
+   "steps": [
+    {
+     "do": "Open the account as a firm.",
+     "open": "https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/create-dev-account",
+     "hint": "The country and the kind of account can never be changed."
+    }
+   ],
+   "done": "the account is confirmed",
+   "facts": [
+    "edge-account"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "firefox-account",
+   "kinds": [
+    "add-on"
+   ],
+   "title": "An account at Mozilla, for Firefox",
+   "short": "a Firefox account",
+   "act": "make a free account at Mozilla",
+   "applies": "people use Firefox",
+   "not": "nobody does",
+   "why": "Firefox takes no add-on that Mozilla has not signed",
+   "by": "the first version for people on Firefox",
+   "ask": "week",
+   "minutes": 15,
+   "wait": {
+    "days": [
+     0,
+     1
+    ],
+    "words": "up to 24 hours for the signature"
+   },
+   "cost": "none named on its page",
+   "stop": "nothing to pay",
+   "wall": [
+    "hands"
+   ],
+   "yes": "Mozilla",
+   "without": "I load it by hand in your own browser, until it is closed",
+   "none": {
+    "covers": "part",
+    "way": "those people use Chrome for this"
+   },
+   "recommend": "as soon as the first version runs",
+   "steps": [
+    {
+     "do": "Make the account with the firm's mail address.",
+     "open": "https://addons.mozilla.org/developers/"
+    }
+   ],
+   "done": "the account is open",
+   "facts": [
+    "mozilla-signing"
+   ],
+   "guess": [
+    "minutes"
+   ]
+  },
+  {
+   "id": "it-allows",
+   "kinds": [
+    "add-on"
+   ],
+   "title": "Your IT allows the add-on on the firm's computers",
+   "short": "your IT's yes to the add-on",
+   "act": "ask whoever looks after the firm's computers whether new add-ons are allowed",
+   "applies": "somebody else looks after the computers it should run on",
+   "not": "everybody looks after their own",
+   "why": "many firms block add-ons, and then nobody can install it, however good it is",
+   "by": "the first version for others",
+   "ask": "today",
+   "minutes": 15,
+   "wait": {
+    "days": null,
+    "words": "as fast as your IT is",
+    "guess": true
+   },
+   "cost": "none",
+   "stop": "nothing to pay",
+   "wall": [
+    "consent"
+   ],
+   "yes": "whoever looks after the computers",
+   "without": "I build it and load it by hand on yours",
+   "none": {
+    "covers": "nothing",
+    "way": "ask what they would allow instead, before anything is built"
+   },
+   "recommend": "today, before anything is built",
+   "steps": [
+    {
+     "do": "By mail to your IT: ask if they allow it, or put it on the computers themselves.",
+     "hint": "I write the mail, with the short list of what it may see."
+    }
+   ],
+   "done": "they said yes in writing",
+   "facts": [],
+   "guess": [
+    "minutes",
+    "wait"
+   ]
+  }
+ ]
+}

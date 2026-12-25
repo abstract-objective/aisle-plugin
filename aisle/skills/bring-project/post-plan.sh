@@ -340,19 +340,26 @@ END {
       if (KN[b] == "Done") ref = "Done: #" stampof(b)
       continue
     }
-    np = 0; has = 0
+    # Job ff2: gap and gapb, the units and the bytes of the blank lines a part ends with, each with the line end before it: they
+    # go to the next part, since a part's end is trimmed where it is read, so the parts read join to the text of their stamp.
+    np = 0; has = 0; gap = 0; gapb = 0
     for (i = 1; i <= BC[b]; i++) {
       line = BL[b, i]; lu = LU[i]
       while (lu > room) {
         if (has) { P[++np] = cur; PU[np] = curu }
-        has = 0; k = cutat(line, room)
+        has = 0; gap = 0; gapb = 0; k = cutat(line, room)
         P[++np] = substr(line, 1, k - 1); PU[np] = units(P[np])
         line = substr(line, k); lu = units(line)
       }
       nu = has ? curu + 1 + lu : lu
-      if (nu > room) { P[++np] = cur; PU[np] = curu; cur = line; curu = lu }
-      else { cur = has ? cur "\n" line : line; curu = nu }
+      if (nu <= room) { cur = has ? cur "\n" line : line; curu = nu }
+      else if (gap && gap < curu && gap + lu <= room) {
+        P[++np] = substr(cur, 1, length(cur) - gapb); PU[np] = curu - gap
+        cur = substr(cur, length(cur) - gapb + 2) "\n" line; curu = gap + lu
+      }
+      else { P[++np] = cur; PU[np] = curu; cur = line; curu = lu; gap = 0; gapb = 0 }
       has = 1
+      if (blank(line)) { gap += lu + 1; gapb += length(line) + 1 } else { gap = 0; gapb = 0 }
     }
     if (has) { P[++np] = cur; PU[np] = curu }
     st = stampof(b)
