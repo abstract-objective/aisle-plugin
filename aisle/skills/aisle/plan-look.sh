@@ -17,7 +17,10 @@
 # readNodeLine: any id, any case, after any blank); an id with other signs than letters, digits and "._#/-" is named with
 # those written "%20", so that no id is ever run.
 #
-# <folder> is the project's folder; with no --dir, this one. Exit 1: no plan, or not a git folder.
+# <folder> is the project's folder; with no --dir, the one it is started in. Only that form, with nothing after the script's name, runs
+# without the app asking (the aisle skill's allowed-tools, job a12r): --seen and --skip write down what a person answered.
+# A folder's own git settings can name programs that git starts for a diff, a signed commit or a fetch: none of them runs in that form.
+# Exit 1: no plan, not a git folder, or a history that git cannot read whole.
 LIST_MAX=40   # jobs listed in full; the rest are counted
 
 dir='' seen='' skip='' hold=''
@@ -27,7 +30,7 @@ while [ $# -gt 0 ]; do
     --seen) seen=1; shift ;;
     --skip) [ $# -ge 2 ] || { echo '--skip takes job ids, as b3,b7.' >&2; exit 1; }; skip=$2; shift 2 ;;
     --hold) [ $# -ge 2 ] || { echo '--hold takes job ids, as b3,b7.' >&2; exit 1; }; hold=$2; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "plan-look.sh does not know \"$1\". It takes --dir <folder>, --seen, --skip <ids> and --hold <ids>." >&2; exit 1 ;;
   esac
 done
@@ -38,7 +41,10 @@ done
 
 dir=${dir//\\//}
 self=${0//\\//}
-[ -n "$dir" ] || dir=.
+# With no --dir, in full: the commands it prints for the answer name it. That form runs unasked, so nothing is fetched for it: in a clone made
+# without the old files a diff fetches them, and a fetch starts what the folder's settings name (scripts/map.mjs holds it off the same way).
+bare=''
+[ -n "$dir" ] || { dir=$PWD bare=1; export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TERMINAL_PROMPT=0; }
 cd -- "$dir" || { echo "Cannot open $dir." >&2; exit 1; }
 [ -f aisle/PLAN.md ] || { echo "No plan at $dir/aisle/PLAN.md." >&2; exit 1; }
 git rev-parse --show-toplevel > /dev/null 2>&1 || {
@@ -85,7 +91,7 @@ if [ -n "$seen$hold" ]; then
   for v in ${hold//,/ }; do more="${more}hold $v$NL"; done
   keep_mark "${at:+seen $at$NL}$skips$above${shown:+shown $shown$NL}$below$more" || exit 1
   [ -n "$seen" ] && echo "Plan look: aisle/PLAN.md is looked at, at ${at:0:7}${skip:+; never to take: ${skip//,/, }}."
-  [ -n "$seen" ] && [ "$at" != "$head" ] && ! git diff --quiet "$at" "$head" -- aisle/PLAN.md 2> /dev/null &&
+  [ -n "$seen" ] && [ "$at" != "$head" ] && ! git diff --quiet --no-ext-diff --no-textconv "$at" "$head" -- aisle/PLAN.md 2> /dev/null &&
     echo "The plan has changed since that list was made: run the look again before you take a job."
   [ -n "$hold" ] && echo "Plan look: ${hold//,/, } $([[ $hold == *,* ]] && echo wait || echo waits) for your user's look."
   exit 0
@@ -111,17 +117,18 @@ range=(HEAD)
 email=$(git config user.email 2> /dev/null)
 {
   printf '\001reflog\n'
-  [ -n "$head" ] && git log -g --format='%H%x09%gs' HEAD 2> /dev/null
+  [ -n "$head" ] && git log -g --no-show-signature --format='%H%x09%gs' HEAD 2> /dev/null
   printf '\001mark\n'
   [ -f "$mark" ] && cat "$mark"
   printf '\001log\n'
-  [ -n "$head" ] && git log --cc --text --full-history --reverse --no-color -p -U0 --no-ext-diff \
-    --format='%x01commit%x09%H%x09%an%x09%ae%x09%s' "${range[@]}" -- aisle/PLAN.md 2> /dev/null
+  # Git stops at the first old version of the plan that is not here: then the list would end there, and say that nothing waits.
+  [ -n "$head" ] && { git log --cc --text --full-history --reverse --no-color -p -U0 --no-ext-diff --no-textconv --no-show-signature \
+    --format='%x01commit%x09%H%x09%an%x09%ae%x09%s' "${range[@]}" -- aisle/PLAN.md 2> /dev/null || printf '\n\001unread\n'; }
   printf '\001now\n'
   LC_ALL=C tr '\001' '\002' < aisle/PLAN.md
   printf '\n\001then\n'
-  [ -n "$was" ] && git show "$was:./aisle/PLAN.md" 2> /dev/null | LC_ALL=C tr '\001' '\002'
-} | LC_ALL=C tr '\000' '\002' | LOOK_CMD="bash $(word "$self") --dir $(word "$dir")" LC_ALL=C awk -v me="$email" -v max="$LIST_MAX" '
+  [ -n "$was" ] && git show --no-textconv "$was:./aisle/PLAN.md" 2> /dev/null | LC_ALL=C tr '\001' '\002'
+} | LC_ALL=C tr '\000' '\002' | LOOK_DIR=$dir LOOK_BARE=$bare LOOK_CMD="bash $(word "$self") --dir $(word "$dir")" LC_ALL=C awk -v me="$email" -v max="$LIST_MAX" '
 BEGIN {
   SOH = sprintf("%c", 1); cmd = ENVIRON["LOOK_CMD"]
   for (i = 1; i < 256; i++) ORD[sprintf("%c", i)] = i
@@ -139,7 +146,7 @@ substr($0, 1, 1) == SOH {
     outside = page || !(h in own); np = 0
     who = page ? "the plan page (" substr(s, 1, index(s ":", ":") - 1) ")" : (ae == me && me != "" ? "an author with your email (" an "), from another folder or computer" : an)
     yours = !page && ae == me && me != ""
-  } else sec = tag
+  } else { sec = tag; if (tag == "unread") unread = 1 }
   next
 }
 # A job line, read as plan.mjs readNodeLine and parseFields read it → 1, with its id as the command names it in ID, as it
@@ -209,6 +216,10 @@ sec == "log" {
   if (!(ID in T) || (D[ID] && !DONE)) { T[ID] = TITLE; S[ID] = ST; D[ID] = DONE; R[ID] = RAW }
 }
 END {
+  if (unread) {
+    print "Plan look (D118): git cannot read all of the history of aisle/PLAN.md in " ENVIRON["LOOK_DIR"] " (a part of it is not on this computer, or is damaged), so where each job came from cannot be told: ask your user before you take any job." (ENVIRON["LOOK_BARE"] ? " If that part is only missing, this fetches it: " cmd : "")
+    exit 1
+  }
   for (i = 1; i <= n; i++) {
     id = order[i]
     if (!(id in T) || D[id] || (id in skipped)) continue
@@ -218,7 +229,7 @@ END {
   }
   for (id in skipped) left = left (left == "" ? "" : ", ") id
   if (!k) {
-    print "Plan look (D118): nothing in aisle/PLAN.md waits for your user'\''s look: every open job was written in this folder, or they looked at it already."
+    print "Plan look (D118): nothing in aisle/PLAN.md waits for your user'\''s look: every open job was written in this folder (" ENVIRON["LOOK_DIR"] "), or they looked at it already."
     if (left != "") print "Never to take (your user left them): " left "."
     exit 0
   }

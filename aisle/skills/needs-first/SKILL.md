@@ -1,6 +1,6 @@
 ---
 name: needs-first
-description: 'One short page with everything that only the owner of a new project can give: accounts, payments, papers from an office, somebody''s consent, a decision, facts only they know. Use right after a new project''s goal and goal tree are agreed and before its first job, when your user asks what you need from them, and when they answer a line of that page: it is done, "later", or "I don''t have that".'
+description: 'One short page with everything that only the owner of a new project can give: accounts, payments, papers from an office, somebody''s consent, a decision, facts only they know. Use before a new project''s first job if its goal needs, or may need, any of these, when your user asks what you need from them, and when they answer a line of that page: it is done, "later", or "I don''t have that".'
 allowed-tools:
   - Bash(node "${CLAUDE_PLUGIN_ROOT}/skills/needs-first/needs.mjs" *)
 ---

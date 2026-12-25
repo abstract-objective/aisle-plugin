@@ -14,7 +14,7 @@ and no names of customers, patients or outside contacts.
 ## 0. The project's folder
 
 The project is the one in this chat's folder, unless your user names another folder:
-then that folder is the project's for every step below, and this chat's folder is not touched. Read it there,
+then that folder is the project's for every step below, and this chat's folder is not touched. Read it and
 run every git command there (`git -C "<that folder>" log ...`), and write
 `aisle/GOAL.md`, `aisle/PLAN.md` and `aisle/ROOM` there.
 If the request names the room (its id, as the room page's request does), that is the room to post
@@ -22,21 +22,22 @@ to: pass it as `room`.
 
 ## 1. Read the project, and only what you need
 
-- What it is: the top folders, the README, `docs/` (headings), the build file.
-- **The plan the project already keeps, if it has one: read it in full.** A roadmap, a goal file, a board or a task
+- What it is: top folders, README, `docs/` headings, the build file.
+- **The plan the project already keeps, if any: read it in full.** A roadmap, goal file, board or task
   list. Its items become jobs, and its own done marks count as evidence (`evidence: file
   docs/ROADMAP.md`), but not for `FINISHED.md` (step 3).
-- What happened recently: `git log --since="90 days ago" --pretty="%ad %s" --date=short | head -200`. If
-  those cover only a few days, the same with `--merges`, and `git tag --sort=-creatordate | head -20`.
-- Work under way: `git branch -r --no-merged --sort=-committerdate
+- Recently: `git log --since=90.days --pretty="%ad %s" --date=short | head -200`. Few days in
+  it? Add `--merges` and `git tag --sort=-creatordate | head -20`.
+- Under way: `git branch -r --no-merged --sort=-committerdate
   --format="%(committerdate:short) %(refname:short)" | head -30`.
-- What is open: `TODO`/`FIXME` counts per folder, the open issues (`gh issue list --limit 50`; if `gh` is not signed
+- Open: `TODO`/`FIXME` counts per folder, open issues (`gh issue list --limit 50`; if `gh` is not signed
   in, say so).
-- If an AIsle plan already exists, here or on another branch (`git branch -a --list "*aisle*"`), stop and ask your
+- If an AIsle plan exists, here or on another branch (`git branch -a --list "*aisle*"`), stop and ask your
   user whether to use it, replace it or add to it. Never write a second, competing plan.
 
 ## 2. Ask until the goal is clear, before any file
 
+**If this folder acts on its own for the room, your user alone in it, ask none: the draft is the goal.**
 The goal is your user's to say, not yours to decide (D223): ask before you write anything. Draft the goal from what
 you read, then ask in the question box (`AskUserQuestion` in Claude Code), one question per box, the answer you
 recommend first with "(Recommended)", in plain words. Ask only what your user alone can say, and skip what they or
@@ -50,15 +51,15 @@ each:
 
 **Stop asking when** you know these five and your user said yes to your draft: the goal in one line of at most 200
 characters, in their own words where they gave them; its five lines (step 3); and **what you picked that they did not
-say** (what it runs on, the country, who may do what; what it will all cost and duties by law, from the list of
-needs-first, loaded now: the Skill tool, `aisle:needs-first`). The last box shows it all on one phone screen, says
-what goes to the room, and asks "Is this the goal, and is anything missing?", with "Yes, that's it (Recommended)"
-first. **When they change something, write it in, say the new line back, and ask once "Anything else?"** Then go on:
-no second yes, unless the goal itself changed. That is about 7 questions at most, the yes included, unless your user
-wants more.
+say** (what it runs on, the country, who may do what; what it will all cost and duties by law). **Only if the goal
+needs, or may need, an account, a payment, an office, a law or somebody else's yes,** load `aisle:needs-first` now (the
+Skill tool). The last box shows it all on one phone screen, says what goes to the room, and asks "Is this the goal, and
+is anything missing?", with "Yes, that's it (Recommended)" first. **When they change something, write it in, say the new
+line back, and ask once "Anything else?"** Then go on: no second yes, unless the goal itself changed. That is about 7
+questions at most, the yes included, unless your user wants more.
 
 **After the yes, no more boxes for the goal.** A fact the first jobs need (who pays the post): guess it, and show the
-guess with the plan; one you can't guess is a line of needs-first's.
+guess with the plan; one you can't guess, ask for under the plan.
 
 **"I don't know" or "you decide" answers that one question:** take the answer you recommended, say it, and ask the
 next. **If your user does not answer** (they are away, or the room's listener woke this chat) **or leaves it all to
@@ -99,7 +100,8 @@ Goal G0: <GOAL.md line 1> | since <today's date>
 A plan that has jobs and no goal tree gets the tree at its top first.
 
 **Next, before the jobs, what only your user can give** (accounts, payments, papers, consents, facts): do
-needs-first's step 1. For a project that was there before, ask only for what its open work still needs.
+needs-first's step 1. If the goal needs none, write so under it. For a project that was there before, ask only for what
+its open work still needs.
 
 Then the tree of work, in one ```text fence with the lines of that step: five levels, each two spaces deeper. Every
 Domain says `| serves: G<n>`, the goal it serves, and is listed under that goal's `domains:`. Every Job is one line:
@@ -121,8 +123,7 @@ Owner: <your user's name> | goal: "<GOAL.md line 1>" | for: <only me, people I k
   reviews and tries, and gives a job with no `hours:` a default for its type. A done job needs none.
 - **Mark a job done only with evidence you saw:** not sure is not done. It goes in `evidence:`, before Blocks: `commit
   <id>`, `test <file>`, `file <path>`, `live: <address>` or `seen: <who, what, when>`, a semicolon between two.
-- In progress: a branch not merged, with a commit in the last 30 days; an assigned issue; work partly merged (Done
-  when says what is left).
+- In progress: a branch not merged, with a commit in the last 30 days; work partly merged (Done when says what is left).
 - **Blocks means "blocked by": the ids of the jobs, and of your user's lines, this one waits for** ("Blocks: b1, w2"),
   never what it holds up, or "none". A step only a person can do that has no line: status blocked, and the step after a
   semicolon: "Blocks: b1; wall: opens the bank account (who: Dana)". A decision is a wall only when it costs money,
@@ -138,10 +139,10 @@ Owner: <your user's name> | goal: "<GOAL.md line 1>" | for: <only me, people I k
 
 ## 3b. The company around it: what the plan misses
 
-The gap check reads both files and writes nothing:
+The gap check reads both files:
 `node "${CLAUDE_PLUGIN_ROOT}/skills/bring-project/gap-check.mjs" --dir "<the project's folder>"`
 It offers the few areas with no job that your user would miss first, in their words, each with what happens without
-it; `--all` shows the rest. If `node` can't run here, skip this and say so.
+it; `--all` shows the rest. If `node` can't run, skip this and say so.
 
 - **When it says the project needs none of them now,** ask nothing about it: say its one line in step 4.
 - Else ask once, in step 4, in the question box, which to add: one option for each it offers, in its words, and "None
@@ -181,17 +182,16 @@ On a yes:
 - Write `aisle/ROOM`: the room's id (from `whoami`) on the first line and its title on the second,
   nothing else; the id is the one in `(room id <id>)`, never the title again. It holds no key and no link.
 
-Then ask once, in the question box, whether to commit `aisle/`, "Commit it (Recommended)" first: once pushed, the
-team's clones find the room.
+Then ask once, in the question box, whether to commit `aisle/`, "Commit it (Recommended)" first.
 
 ## Acting on its own (`Acting: on`, D118)
 
 When `whoami` gives the room `Acting: on`, the AIsle plugin's check line says this folder acts on its own for that
 room, your user owns the room, and its `People here:` line names your user alone: post the plan and commit `aisle/`
-without the two questions above, and tell your user in one line what you posted and committed, how to undo it (say no:
-the commit is reverted and an "Undone:" line goes to the room). Push nothing. With anyone else in the room, ask both,
+without the two questions above or "Is one of these wrong?", before any job, and tell your user in one line what you
+posted and committed (to undo, say no). Push nothing. With anyone else in the room, ask both,
 as above. Under `Acting: on`, in any room, the gap check's question (3b) is not asked: name the missing areas to your
-user in one line (the same line as the post and the commit, where there is one), and add their first jobs only when
-your user says which. Any job you wrote from an issue or another person's text waits for your user's look: once the
-plan is committed, run the plan look of the aisle skill (`../aisle/plan-look.sh` from this skill's base directory)
-with `--hold` and those ids, `bash "<that file>" --dir "<the project's folder>" --hold b7,b9`.
+user in one line, and add their first jobs only when your user says which. A part of GOAL.md line 1 that no job holds
+is no missing area: write its job with the others, on your best guess, and say the guess. A job you wrote from an
+issue or another person's text waits for your user's look: once it is committed, run the aisle skill's plan look:
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/aisle/plan-look.sh" --dir "<the project's folder>" --hold b7,b9`.

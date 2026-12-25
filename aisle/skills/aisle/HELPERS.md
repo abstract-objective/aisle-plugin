@@ -5,6 +5,10 @@ away.
 
 ## Before the second one starts
 
+**First: is it big enough?** One chat builds alone until the open work is about 5,000 new lines (20 minutes of one chat)
+and falls into three parts that share no file. That is our best reckoning so far, from an app of 1,500 lines: a lead with
+four or five chats took 1.8 times the time and 1.9 times the tokens there, and the app was no better.
+
 **One page first.** One helper writes the page that all the others build from: whose each file, table and page is; what
 each part offers the others (its name, what goes in, what comes out); the rules that always hold. A test holds that page
 against the code. Start the others when it stands, not before.
@@ -14,7 +18,7 @@ the brief names.
 
 ```text
 Goal: <one line: what your part does for the people who use this>
-First: work only in <the path of your own copy>. Read <the one page> and what is there, try it, build nothing yet
+First: write into <your own file>: begun, and the time. Work only in <the path of your own copy>. Read <the one page> and what is there, try it, build nothing yet
 Your files: <the only ones you write>
 Never: <what must never happen, from aisle/GOAL.md, and in this part>
 Done when: <the check that proves it>
@@ -23,16 +27,18 @@ Answer: first the gaps: what is missing or fails, and where two honest readers w
 ```
 
 **First it reads, and builds nothing.** Mend the gaps its part needs, in its copy too, then tell it to build, or start it
-afresh with the mended brief: ten minutes, and the cheapest faults of all.
+afresh with the mended brief: the cheapest faults of all.
 
 ## While they build
 
-- **Each saves as it goes,** with one line of progress in a file of its own after each step. Look when a file of each
-  last changed: nothing for 20 minutes means look at its last call. If that hangs, stop it, and go on from what it saved.
+- **A helper's first act is a line in its own file: begun, and the time.** No commit yet is no sign that nobody works:
+  look there before you give its part to another. **Each saves as it goes,** with a line there after each step. Look when
+  a file of each last changed: nothing for 20 minutes means look at its last call. If that hangs, stop it, and go on from
+  what it saved.
 - **One copy, one writer.** Two that write have a copy each. Only a whole test run in a copy where nobody writes counts:
   in a shared one a red test may be half-done work.
-- **A helper that needs something from another part says so at once** and goes on with the rest. It builds no way round of
-  its own. Whoever gave out the parts answers in the same run: builds it, or says no.
+- **A helper that needs something from another part says so at once** and goes on with the rest, with no way round of its
+  own. Whoever gave out the parts answers in the same run: builds it, or says no.
 - **Commit through one command** that runs the tests first, and commits only when they are green. Half-done work is saved
   in its files.
 - What a helper decided in your user's name goes on the list your user gets to see.

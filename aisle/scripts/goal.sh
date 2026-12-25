@@ -5,11 +5,14 @@
 #   SessionStart (every source: startup, resume, clear, compact)
 #       the chat's first context: the first goal line of <folder>/aisle/GOAL.md, quoted as data, or one line that
 #       says none is written yet; and, where <folder>/aisle/ROOM names the project's room, which one that is (room_of)
+#       and, in a folder with no server behind it (git names no remote), where its plan is, which job of it is next and
+#       that a commit needs a name first (plan_of, job sp4)
 #   PreToolUse, an edit (Edit, Write, MultiEdit, NotebookEdit)
 #       the goal again before the edit, at most once every 30 minutes per chat (its session_id)
 #
 # A chat with a person in it that begins in a folder with no program yet (empty, or only papers and pictures) hears one line
-# instead: a wish for something new has its own skill, new-project (job np0; no_program). Not a chat that goes on (resume,
+# instead: a wish for something new has its own skill, new-project (job np0; no_program); and, where Git has no name, how the
+# first commit gets one (job sp4; nameless). Not a chat that goes on (resume,
 # compact), nor a run that nobody answers (claude -p, the SDK).
 #
 # <folder> is the git top level of the hook's cwd, else the cwd. Any other folder with no aisle/ gets nothing, nor does one whose
@@ -52,6 +55,7 @@ SL='/'
 MARK='^([-*+]|[0-9]+[.)]) (.*)$'
 LEAD=$'^[ \t\r\v\f]+'
 ROOM_ID='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+NO_NAME=" Before a commit: where git config user.name or user.email prints nothing here, set what is missing in this folder only, git config user.name \"<their first name>\", git config user.email \"noreply@localhost\", never --global and never their own address."
 
 # $1 -> WS: every character JavaScript's \s takes made a blank, each run of blanks one blank, none at either end.
 ws() {
@@ -514,6 +518,109 @@ room_of() {
   ROOM_SAID="$ROOM_SAID If an answer says this sign-in is not in that room, tell your user the room's title and the one step the answer names (none named: an invite from whoever runs that room), and never another room's news as this project's."
 }
 
+# $1, the project's folder -> PLAN_SAID, in a folder with no server behind it (git names no remote): where its plan is, the
+# job of it that comes next, and, where Git has no name, how the first commit gets one. '' in every other folder: with a
+# remote, other computers may work on the plan too, and a chat hears what it always heard. (job sp4) A person's "go on" in a
+# new chat found the plan by the biggest skill there is, its number moved once in an evening of four jobs, and the evening's
+# first commit failed with "Author identity unknown".
+# Of the plan only an id is said, never a title, and none so long that it could be a sentence: the file may be anybody's. The next job is the one that the engine's
+# readyReport (engine/aisle/plan.mjs) has first among the AI's: one in progress before one not started, optional and low ones
+# last. A job held by more than ids in its Blocks (waits:, held:, until:, wall:, words) or ordered by a step is not judged
+# here: were it the next, or did an id stand twice in the plan, none is named. (A reader drew 1,500 odd plans: in 23 it names
+# another free job of the AI's than the engine's first, in none one that cannot start.) test/sp4-second-evening.test.mjs holds this copy
+# to the engine.
+plan_of() {
+  local prog='' jobs='' named='' next='' repo=$1/.git l='' files=("$1/aisle/PLAN.md")
+  PLAN_SAID=''
+  [ -f "$1/aisle/PLAN.md" ] && [ ! -L "$1/aisle" ] && [ ! -L "$1/aisle/PLAN.md" ] || return 0   # a link may lead to another folder's plan
+  # Most folders have a remote and end here, with no program started: the repository's own settings name it (a worktree's stand
+  # in the repository it belongs to). What git takes in from elsewhere is asked of git, below.
+  [ ! -f "$repo" ] || { IFS= read -r l < "$repo"; repo=${l#gitdir: }; repo=${repo%/worktrees/*}; }
+  [ ! -f "$repo/config" ] || while IFS= read -r l; do case $l in *'[remote "'*) return 0 ;; esac; done < "$repo/config"
+  [ -f "$1/aisle/PLAN-DONE.md" ] && [ ! -L "$1/aisle/PLAN-DONE.md" ] && files+=(old=1 "$1/aisle/PLAN-DONE.md")
+  IFS= read -r -d '' prog <<'AWK'
+{ sub(/\r$/, "") }
+conf {
+  if ($0 ~ /^remote[.]/) far = 1
+  if ($0 ~ /^user[.]name ./) name = 1
+  if ($0 ~ /^user[.]email ./) mail = 1
+  next
+}
+far { exit }
+/^[ \t]*([-*+][ \t]+|[0-9]+[.)][ \t]+)?[Jj][Oo][Bb][ \t]+[^ \t:|]+[ \t]*:/ {
+  s = $0
+  sub(/^[ \t]*([-*+][ \t]+|[0-9]+[.)][ \t]+)?[A-Za-z]+[ \t]+/, "", s)
+  id = s
+  sub(/[ \t]*:.*$/, "", id)
+  if (id in st) { if (!old) twice = 1; next }
+  sub(/^[^:]*:/, "", s)
+  ids[++n] = id
+  st[id] = "new"
+  m = split(s, f, /[ \t]*[|][ \t]*/)
+  for (i = 2; i <= m; i++) {
+    l = tolower(f[i])
+    if (l ~ /^done when([^a-z0-9_-]|$)/) break
+    if (l ~ /^status([^a-z0-9_-]|$)/) {
+      l = " " substr(l, 7) " "
+      gsub(/[ \t._:-]+/, " ", l)
+      st[id] = l ~ /^ (done|completed?|finished) $/ ? "done" : l ~ /^ (in progress|doing|started|working) $/ ? "doing" : l ~ /^ blocked / ? "blocked" : "new"
+    }
+    else if (l ~ /^owner[ \t:]+(ai|claude)([^a-z0-9]|$)/) ai[id] = 1
+    else if (l ~ /^blocks[ \t:]/) on[id] = substr(f[i], 7)
+    else if (l ~ /^priority[ \t:]+(optional|low)[ \t.]*$/) last[id] = 1
+    else if (l ~ /^closed[ \t]*:/) st[id] = "done"
+    else if (l ~ /^(parked[ \t]*:|step[ \t:]+shelf|type[ \t:]+role)/) off[id] = 1
+    else if (l ~ /^((waits|held|until|wall)[ \t]*:|step[ \t:])/) odd[id] = 1
+  }
+}
+# Whether every job this one waits for is done.
+function free(id,   k, m, w) {
+  m = split(on[id], w, /[,;]/)
+  for (k = 1; k <= m; k++) {
+    gsub(/^[ \t:]+|[ \t]+$/, "", w[k])
+    if (w[k] == "" || tolower(w[k]) ~ /^(none|nothing|nobody|no one|no|-|n\/a)( yet| now| so far)?[.!]*$/) continue
+    if (w[k] ~ /[ \t]/) odd[id] = 1
+    else if (st[w[k]] != "done") return 0
+  }
+  return 1
+}
+END {
+  if (far || !n) exit
+  for (o = 0; o < 2 && !got; o++) for (d = 0; d < 2 && !got; d++) for (k = 1; k <= n && !got; k++) {
+    id = ids[k]
+    if (ai[id] && !off[id] && last[id] + 0 == o && st[id] == (d ? "new" : "doing") && free(id)) got = id
+  }
+  print n, name + mail, (got && !odd[got] && !twice && length(got) <= 16 && got ~ /^[A-Za-z0-9._-]+$/ ? got : "")
+}
+AWK
+  read -r jobs named next <<< "$(git -C "$1" config --get-regexp '^(remote[.].*[.]url|user[.](name|email))$' 2>/dev/null | awk "$prog" conf=1 - conf= "${files[@]}" 2>/dev/null)"
+  [ -n "$jobs" ] || return 0
+  PLAN_SAID=" Its plan is aisle/PLAN.md${next:+, its next job $next}. When your user wants the work to go on, load the skill aisle:resume."
+  [ "$named" = 2 ] || ! command -v git > /dev/null || PLAN_SAID=$PLAN_SAID$NO_NAME
+}
+
+# Git is here, and this person's own settings give it no name, or no address: read with bash's own commands, for no program is
+# started in an empty folder (np0). Settings that take in another file, or that come by the environment, may hold both: then
+# nothing is called missing. What it does not read, the folder's own settings and the whole computer's, may hold a name too:
+# so the words have Git asked before anything is set, or they would write over it. (job sp4) The first commit of every first evening failed with "Author identity unknown".
+nameless() {
+  local f l in='' name='' mail=''
+  command -v git > /dev/null && [ -z "${GIT_CONFIG_GLOBAL:-}${GIT_CONFIG_COUNT:-}${GIT_AUTHOR_NAME:-}" ] || return 1
+  for f in "${HOME:-}/.gitconfig" "${XDG_CONFIG_HOME:-${HOME:-}/.config}/git/config"; do
+    [ -f "$f" ] || continue
+    while IFS=$' \t' read -r l || [ -n "$l" ]; do
+      case $l in
+        '['[iI][nN][cC][lL][uU][dD][eE]*) return 1 ;;
+        '['[uU][sS][eE][rR]']'*) in=1 ;;
+        '['*) in='' ;;
+        [nN][aA][mM][eE]*=*[![:space:]]*) name=$name$in ;;
+        [eE][mM][aA][iI][lL]*=*[![:space:]]*) mail=$mail$in ;;
+      esac
+    done < "$f"
+  done
+  [ -z "$name" ] || [ -z "$mail" ]
+}
+
 # $1, a folder: nothing in it yet but papers and pictures, by the names at its top alone. git's folder, Claude Code's, what a
 # new repository starts with and what a computer leaves behind do not count. A folder in it, any other file, or instructions
 # somebody wrote for an assistant may be somebody's work, more than PAPERS_MOST names are an archive, and a folder inside a
@@ -612,7 +719,10 @@ main() {
     re='"source"[[:space:]]*:[[:space:]]*"(resume|compact)"'
     [[ $input =~ $re || ${CLAUDE_CODE_ENTRYPOINT:-} == sdk* || ${CLAUDE_CODE_SESSION_ATTENDED:-1} == 0 ]] && return 0
     no_program "${cwd%/}" || return 0
-    printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}' "$ev" 'AIsle: there is no program in this folder yet. If your user says what they want built or what their work needs, load the skill aisle:new-project before you write a file or choose tools. For a question or a command, just answer. One small thing (a script, a page, a text, a table, a picture) you make at once, with blanks for what you were not told, and you ask nothing before it or under it.'
+    text='AIsle: there is no program in this folder yet. If your user says what they want built or what their work needs, load the skill aisle:new-project before you write a file or choose tools. For a question or a command, just answer. One small thing (a script, a page, a text, a table, a picture) you make at once, with blanks for what you were not told, and you ask nothing before it or under it.'
+    nameless && text=$text$NO_NAME
+    esc "$text"
+    printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}' "$ev" "$ESC"
     return 0
   fi
   top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || top=''
@@ -639,6 +749,8 @@ main() {
       room_of "$dir/aisle/ROOM"
       text="$text$ROOM_SAID"
     fi
+    plan_of "$dir"
+    text="$text$PLAN_SAID"
   else
     [ -n "$GOAL" ] || return 0
     # Said only once the time is kept, so a data folder that cannot be written never makes it say this every edit.

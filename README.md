@@ -26,7 +26,16 @@ by itself when someone else writes there.
   not say. **To say no, say "no questions":** it builds at once and tells you what it picked. A run that nobody can
   answer, such as `claude -p`, is asked nothing either. For that one line a hook looks, on your computer, at the names
   at the top of the folder and in its `.claude`, and whether a repository or a program lies above it. It opens no file
-  and sends nothing.
+  of the folder. In your own Git settings it looks only whether they hold a name and an address: where it finds
+  none, Claude is told to ask Git, and, if Git has none either, to give this one folder a name before its first
+  commit. It sends nothing.
+- **Going on another day** (from 0.3.50) — type "go on", in the same chat or in a new one, or press Resume work on your
+  room's page while a chat there listens. In a project with its own plan (`aisle/PLAN.md`) and no git remote, Claude
+  takes the next job of that plan, in your own folder, commits each finished job on your computer and posts the plan to
+  the project's room, so the number on its page moves with the work. For that, when a chat begins, a hook reads the
+  project's two plan files and asks git, on your computer, whether the folder has a remote and whether Git has a name and
+  an address here, and tells Claude where the plan is and which job comes next. Where Git has no name, Claude gives this
+  one folder one, never the whole computer. The hook sends nothing.
 - **A plan poster** — `skills/bring-project/post-plan.sh`, in bash and awk: when Claude brings a project into
   AIsle, it prints the exact messages that carry the project's plan to its room, cut where the room cuts them,
   so no plan is cut or pasted by hand. It reads only the project's `aisle/` folder, and posts nothing itself.
@@ -34,7 +43,7 @@ by itself when someone else writes there.
   and prints two short lines for it, Claude posts those, and a hook puts the text in their place before the
   post leaves the computer. It puts in only the very text those lines name, and only one that starts as a plan's
   message does, never another file.
-- **A page of what only you can give** — `skills/needs-first/needs.mjs`, in Node: when a new project starts, it
+- **A page of what only you can give** — `skills/needs-first/needs.mjs`, in Node: when a new project needs any of it, it
   writes what only its owner can give (accounts, payments, papers, facts) as lines of the project's own plan,
   `aisle/PLAN.md`, each with a card in `aisle/missions/`, and prints them as one page. Behind it is a checked list
   that the plugin carries, each fact with its page and the day it was read. It opens no connection, writes nothing
