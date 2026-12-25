@@ -81,6 +81,10 @@ BEGIN {
   # U+0085, U+2028 and U+2029, which a room makes a line end: a blank here, as plan.mjs oneLine makes them.
   BRK = sprintf("%c%c|%c%c[%c%c]", 194, 133, 226, 128, 168, 169)
   LQ = sprintf("%c%c%c", 226, 128, 156); RQ = sprintf("%c%c%c", 226, 128, 157)
+  # One character of UTF-8 past ASCII, whole: two, three or four bytes, none longer than it need be and no half of a pair.
+  CB = sprintf("[%c-%c]", 128, 191)
+  U8 = sprintf("[%c-%c]", 194, 223) CB "|" sprintf("%c[%c-%c]", 224, 160, 191) CB "|" sprintf("[%c-%c%c%c]", 225, 236, 238, 239) CB CB "|" sprintf("%c[%c-%c]", 237, 128, 159) CB
+  U8 = U8 "|" sprintf("%c[%c-%c]", 240, 144, 191) CB CB "|" sprintf("[%c-%c]", 241, 243) CB CB CB "|" sprintf("%c[%c-%c]", 244, 128, 143) CB CB
   GOALMOST = 200   # the project's goal, at most this many characters: the engine's PROJECT_GOAL_MOST (plan.mjs)
   nm = 0
   for (i = 1; i < ARGC; i++) {
@@ -88,6 +92,13 @@ BEGIN {
     if (f == "./PLAN.md" || f == "./PLAN-DONE.md" || f == "./SUMMARY.md" || f == "./STATUS.md" || f == "./GOAL.md") continue
     nm++; MF[nm] = f; MID[nm] = substr(f, 12, length(f) - 14)   # "./missions/" and ".md" off
   }
+}
+# A file that is not saved as UTF-8 (a program on Windows writes the computer's own alphabet) is said and nothing is printed: posted, each
+# letter outside a to z was lost in the room, and nothing said so (tools/plan-load.mjs utf8 says the same words).
+$0 ~ HI {
+  r = $0
+  gsub(U8, "", r)
+  if (r ~ HI) fail(where "/" substr(FILENAME, 3) " is not saved as UTF-8: line " FNR " would lose letters. Save it as UTF-8, then run this again. Nothing was printed.")
 }
 # GOAL.md's lines, split at \n as the engine splits them (a \r left at an end is a blank to goalline), kept apart:
 # GOAL.md is never posted.
@@ -206,6 +217,17 @@ function cutat(s, room,   n, i, by, cl, cu, u) {
     u += cu; i += cl
   }
   return i
+}
+# A line of the plan's tree (plan.mjs isNodeLine): its list mark off, a node's word, then a ":" before any "|".
+function isnode(l,   b, k, c) {
+  b = jstrim(l)
+  if (substr(b, 1, 1) == "#") return 0
+  sub("^([-*+]|[0-9]+[.)])" ANYWS "+", "", b)
+  if (!match(tolower(substr(b, 1, 10)), /^(owner|overseer|domain|sub-domain|subdomain|sub domain|job)/)) return 0
+  k = RLENGTH
+  if (substr(b, k + 1, 1) ~ /[A-Za-z0-9_]/) return 0
+  c = match(substr(b, k + 1), /[:|]/)
+  return c && substr(b, k + c, 1) == ":"
 }
 function commas(n,   s) { s = n ""; while (s ~ /[0-9][0-9][0-9][0-9]/) sub(/[0-9][0-9][0-9]($|,)/, ",&", s); return s }
 function fail(msg) { print msg > "/dev/stderr"; failed = 1; exit 1 }
@@ -345,6 +367,12 @@ END {
     np = 0; has = 0; gap = 0; gapb = 0
     for (i = 1; i <= BC[b]; i++) {
       line = BL[b, i]; lu = LU[i]
+      # A line longer than a whole message is cut where it must be, but not a line of the plan's tree: a job cut in two stood in the room
+      # with no owner and no status, and nothing said so (planMessages refuses it in these words).
+      if (lu > room && (KN[b] == "Plan" || KN[b] == "Done") && isnode(line)) {
+        r = jstrim(line)
+        fail("Cannot pack the plan: line " (KN[b] == "Plan" && ref != "" ? i - 1 : i) " of the " (KN[b] == "Plan" ? "plan" : "archive") " (\"" substr(r, 1, cutat(r, 40) - 1) sprintf("%c%c%c", 226, 128, 166) "\") is " commas(lu) " characters, and a message holds a line of " commas(room) ": shorten it, or write the long part in a file")
+      }
       while (lu > room) {
         if (has) { P[++np] = cur; PU[np] = curu }
         has = 0; gap = 0; gapb = 0; k = cutat(line, room)

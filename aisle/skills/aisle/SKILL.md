@@ -421,7 +421,7 @@ starting `Done 1/2 #<stamp>:`,
 `Done 2/2 #<stamp>:` and so on, with one new stamp for all its parts. Then post `Plan:` alone on the first
 line, then, where there is that archive, `Done: #<its stamp> in <n> parts` on the next, then the whole of
 `aisle/PLAN.md`; past 16,000 characters in all, in parts cut at line ends, starting `Plan 1/2 #<stamp>:`,
-`Plan 2/2 #<stamp>:` and so on, with another new stamp (4 to 8 lowercase letters and digits) for all the parts.
+`Plan 2/2 #<stamp>:` and so on, with another new stamp (8 lowercase letters and digits) for all the parts.
 
 **Commits name their job.** In a project with `aisle/PLAN.md`, start each commit subject with its job's id, as in `b3: the receipt email`, or for several end the message with `AIsle-Job: <id>` lines, so the project's map ties its files to them; a plan edit keeps its own form above.
 

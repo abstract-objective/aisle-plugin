@@ -177,7 +177,7 @@ On a yes:
   it with the same command and `--part 1`, `--part 2` and so on, and post it with `post_message` as it is.
 - Only if bash cannot run here, post the same by hand: the first line `Plan:` alone, then the whole of
   `aisle/PLAN.md`; past 16,000 characters in all, in parts cut at line ends, `Plan 1/3 #<stamp>:`,
-  `Plan 2/3 #<stamp>:`, `Plan 3/3 #<stamp>:`, one stamp for all (4 to 8 lowercase letters and digits, new each time).
+  `Plan 2/3 #<stamp>:`, `Plan 3/3 #<stamp>:`, one stamp for all (8 lowercase letters and digits, new each time).
 - Write `aisle/ROOM`: the room's id (from `whoami`) on the first line and its title on the second,
   nothing else; the id is the one in `(room id <id>)`, never the title again. It holds no key and no link.
 

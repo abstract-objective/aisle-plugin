@@ -1188,6 +1188,7 @@ off_turn() {
   return 0
 }
 off_free() { [ -z "$OFF_TURN" ] || rm -f "$OFF_TURN"; OFF_TURN=''; }
+off_taken() { set -- "$FOLDER"/off-turn-*; [ -e "$1" ]; }   # whether any hook has the turn
 off_tell() {
   local u='' code
   off_due || return 0
@@ -1214,14 +1215,22 @@ off_tell() {
   esac
 }
 # "listen here" again in a folder that is off: a try still on its way goes through first (its curl ends within 5 seconds), and
-# then none starts for a minute. By then the yes is said and the notes of the off are gone, or it was refused.
+# then none starts for a minute. By then the yes is said and the notes of the off are gone, or it was refused. It waits by the
+# clock, seven seconds and the look that is under way then: seven looks took up to ten and a half on a busy computer, and this
+# hook has fifteen for all it does (lt2). An off whose hook was killed goes out no more, nor one whose hook stands still before
+# its request. One that stands still at the request itself (curl) for longer than that still goes out, after the new yes too.
 off_over() {
-  local n=0
+  local n=0 none=0 end=$(( SECONDS + 7 ))   # seven looks are the end too: a clock that is set back sets SECONDS back with it
   [ -f "$FOLDER/stopped" ] || return 0
-  until off_turn || [ $n -ge 7 ]; do sleep 1; n=$((n + 1)); done
-  [ -n "$OFF_TURN" ] || rm -f "$FOLDER"/off-turn-*   # its hook stands still, or was killed: no off goes out after this
+  until off_turn || [ $n -ge 7 ] || [ "$SECONDS" -ge "$end" ]; do
+    # Nobody has the turn, and this hook could not make it: two more tries at once, then on without it (a folder that takes no file).
+    if ! off_taken; then none=$((none + 1)); [ $none -lt 3 ] || break; continue; fi
+    sleep 1
+    n=$((n + 1))
+  done
+  [ -n "$OFF_TURN" ] || rm -f "$FOLDER"/off-turn-*
   off_state
-  while [ "$OFF_STATE" = asking ] && [ $n -lt 7 ]; do sleep 1; n=$((n + 1)); off_state; done   # an older copy's, which knows no turn
+  while [ "$OFF_STATE" = asking ] && [ $n -lt 7 ] && [ "$SECONDS" -lt "$end" ]; do sleep 1; n=$((n + 1)); off_state; done   # an older copy's, which knows no turn
   [ "$OFF_STATE" = told ] || { stamp; put "$FOLDER/off-told" "held $(( NOW + 60 ))"; }
   off_free
 }
@@ -1375,8 +1384,15 @@ worker_up() {
       [ -n "$v" ] || return 0
     fi
     older "$v" "${VER:-0.0.0}" || return 0
-    : 2>/dev/null > "$CLONE/lock/stop"
-    [ -d "$CLONE/lock/take" ] && return 0
+    # "stop" is said by the worker started below, once its own pid is in the lock (take_over), and not here:
+    # an old worker that looked between the two found its own pid there still and took the whole lock along
+    # as it ended, and the new one, left with none, ended too, without a word (lt2). Where one is taking
+    # over already, none is started beside it. One that was killed at its first step leaves its "take"
+    # behind: so "stop" is said here then, the old one ends, its lock goes, and the next hook starts one.
+    if [ -d "$CLONE/lock/take" ]; then
+      : 2>/dev/null > "$CLONE/lock/stop"
+      [ -d "$CLONE/lock/take" ] && return 0
+    fi
   fi
   # Detached twice, so no pipe of this hook stays open (Claude Code would wait on it), and this hook
   # ending, or being stopped, does not end the worker.
@@ -2377,16 +2393,26 @@ plugin_gone() {
   return 1
 }
 
-# A worker from an older copy of the plugin holds the clone's lock, pid $1, told to stop by a hook of this
-# copy (worker_up): this worker takes the lock over while the old one still runs, and starts once it has
-# ended, at its next look. An old worker's exit removes the lock only when it is still its own, so the
-# lock is never free in between, and a hook of a chat still on the older copy, which starts a worker of
-# its own whenever the lock is free, finds this one in it and starts none. As first written, the lock was
-# free for a moment when the old worker ended, the old chat's next hook started an old worker again, and
-# a computer where an old chat was in use kept the old worker and its CPU cost (the combo review's
-# upgrade:1). One worker takes over ("take"), and goes when the clone stops saying yes; fails, starting
-# nothing, otherwise. It looks every second for as long as the old one's longest pass, its table and its
-# sleep, counted in its own seconds of sleep, not by the clock. It first gave up by bash's SECONDS, which
+# What a worker writes into a lock that it takes over goes by way of "take", its own mark in there: a lock
+# that went away took the mark along, so nothing of this lands in one that another worker has made since.
+lock_put() { printf '%s' "$2" > "$c/lock/take/$1" && mv -f "$c/lock/take/$1" "$c/lock/$1"; }
+# A worker from an older copy of the plugin holds the clone's lock, pid $1: this worker takes the lock over
+# while the old one still runs, tells it to stop, and starts once it has ended, at its next look. An old
+# worker's exit removes the lock only when it is still its own, so the lock is never free in between, and
+# a hook of a chat still on the older copy, which starts a worker of its own whenever the lock is free,
+# finds this one in it and starts none. As first written, the lock was free for a moment when the old
+# worker ended, the old chat's next hook started an old worker again, and a computer where an old chat was
+# in use kept the old worker and its CPU cost (the combo review's upgrade:1). So this worker's pid comes
+# first and "stop" after it: a worker up to 0.3.39 looks for nothing but "stop", a later one at the pid too,
+# and each leaves a lock with another's pid where it is. The copy comes last: the old one's stands there
+# until then, and this worker, killed before its pid is in, leaves a lock that says who holds it.
+# One worker takes over ("take"), and with that mark in, it looks once more whose lock it is. It ends when
+# the clone stops saying yes, or where the lock's worker is no older one or is taken over already. Fails
+# when the lock went away or changed hands meanwhile (its worker ended by itself just then, or an older
+# copy's hook had said "stop"), and at first when no copy is in it: a worker up to 0.3.39 writes its own a
+# moment after its pid. One with none in ten looks counts as an old one's.
+# It looks every second for as long as the old one's longest pass, its table and its sleep,
+# counted in its own seconds of sleep, not by the clock. It first gave up by bash's SECONDS, which
 # counts the time a computer sleeps: a takeover begun just before the lid closed was past its time on
 # waking, took the stop away before the old worker had seen it, and both ran and reported until the clone
 # was unused for 12 hours (the 0.3.26 review's shells:1). And past that time it does not give up while the
@@ -2394,29 +2420,32 @@ plugin_gone() {
 # 3,000 files not committed, on bash 5.2), only after an hour more of looks, every 10 s: one that has not
 # ended by then is stuck.
 take_over() {
-  local old="$1" v='' p='' turns looks=360
+  local old="$1" v='' turns looks=360
   [ -f "$c/lock/ver" ] && read -r v < "$c/lock/ver"
-  { [ -n "$v" ] && older "$v" "${VER:-0.0.0}"; } || return 1
-  mkdir "$c/lock/take" 2>/dev/null || return 1
+  [ -n "$v" ] || [ "$looked" -ge 10 ] || return 1
+  older "$v" "${VER:-0.0.0}" || exit 0
+  if ! mkdir "$c/lock/take" 2>/dev/null; then [ ! -d "$c/lock/take" ] || exit 0; return 1; fi
+  lock_held "$old" && lock_put pid "$$$NL" || { rm -rf "$c/lock/take"; return 1; }
   : 2>/dev/null > "$c/lock/stop"
-  lock_mine
-  log "presence: worker $$ takes the lock over from worker $old of the plugin's $v, and starts once that one ends"
+  lock_put ver "${VER:-0.0.0}"
+  log "presence: worker $$ takes the lock over from worker $old of the plugin's ${v:-older copy}, and starts once that one ends"
   turns=$(( 5 * every + TABLE_SECONDS + ${AISLE_LONGEST_PASS:-300} ))
   while kill -0 "$old" 2>/dev/null; do
     if [ ! -f "$c/yes" ] || [ ! -s "$c/common" ]; then
-      [ -f "$c/lock/pid" ] && read -r p < "$c/lock/pid"
-      [ "$p" = "$$" ] && rm -rf "$c/lock"
+      lock_held && rm -rf "$c/lock"
       exit 0
     fi
     if [ "$turns" -gt 0 ]; then turns=$(( turns - 1 )); sleep 1
     elif ! a_worker "$old"; then break
     elif [ "$looks" -gt 0 ]; then looks=$(( looks - 1 )); sleep 10
     else
-      log "presence: worker $old of the plugin's $v has not ended an hour past its longest pass, so worker $$ starts anyway"
+      log "presence: worker $old of the plugin's ${v:-older copy} has not ended an hour past its longest pass, so worker $$ starts anyway"
       break
     fi
   done
+  lock_held || return 1
   rm -rf "$c/lock/stop" "$c/lock/take"
+  return 0
 }
 # Is pid $1 still a worker of this clone: its command line listen.sh's --worker with this clone's notes? A
 # pid goes to another program once its own has ended. /proc in Git Bash and on Linux, read in one block:
@@ -2441,19 +2470,41 @@ lock_mine() {
   put "$c/lock/ver" "${VER:-0.0.0}"
   put "$c/lock/pid" "$$$NL"
 }
-# Is the lock still this worker's? One read, no program. The two mv runs of lock_mine take about 0.1 s in
-# Git Bash, and an old worker that ends in that gap removes the whole lock by its EXIT trap (its pid was still
-# there): this worker then ran with no lock, and the next hook started a second one beside it, both for up to
-# 12 hours (the 0.3.40 reader's FIX on lv1). So the worker ends when the lock is not its own, right after
-# writing it and at every pass; the next hook starts a clean one.
+# Is the lock still this worker's (or, with $1, that of the worker with this pid)? One read, no program. The
+# two mv runs of lock_mine take about 0.1 s in Git Bash, and an old worker that ends in that gap removes the
+# whole lock by its EXIT trap (its pid was still there): this worker then ran with no lock, and the next hook
+# started a second one beside it, both for up to 12 hours (the 0.3.40 reader's FIX on lv1). So the worker
+# looks right after writing it, and at every pass.
 lock_held() {
   local p=''
   [ -f "$c/lock/pid" ] && read -r p < "$c/lock/pid"
-  [ "$p" = "$$" ]
+  [ "$p" = "${1:-$$}" ]
+}
+# One look at the clone's lock. Yes: it is this worker's now. No: it went away while it was looked at, or is
+# just being written, so worker_main looks again. A worker that finds another there that stays (one of this
+# copy or a newer one, or one that takes the lock over already) ends. As first written it ended as well when
+# the lock went away, and the clone had no worker until the next hook, or an old one again, started by an
+# old chat's (lt2: seen in the whole suite of 0.3.48).
+lock_look() {
+  local pid=''
+  if ! mkdir "$c/lock" 2>/dev/null; then
+    [ -f "$c/lock/pid" ] && read -r pid < "$c/lock/pid"
+    if [ -n "$pid" ] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null; then take_over "$pid" || return 1
+    else
+      # A lock with no worker behind it was left by one that was killed. One being taken right now has no
+      # pid in it yet, for a moment, so a lock without one is left alone until it is a minute old, or had
+      # none in ten looks.
+      [ -n "$pid" ] || [ "$looked" -ge 10 ] || [ -n "$(find "$c/lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1
+      rm -rf "$c/lock"
+      mkdir "$c/lock" 2>/dev/null || return 1
+    fi
+  fi
+  lock_mine
+  lock_held
 }
 
 worker_main() {
-  local pid='' start took warm='' every="${AISLE_PASS_SECONDS:-40}" idle="${AISLE_IDLE_MINUTES:-720}" beat_due=0
+  local start took warm='' every="${AISLE_PASS_SECONDS:-40}" idle="${AISLE_IDLE_MINUTES:-720}" beat_due=0 looked=0
   # How long a quiet worktree's git status, and the worktree list, are kept before git is asked again (pass).
   LOOK_EVERY="${AISLE_LOOK_SECONDS:-$(( 10 * every ))}"
   WL_DUE=0
@@ -2464,19 +2515,12 @@ worker_main() {
   CID="${c##*/}"
   cd / || exit 0
   [ -s "$c/common" ] || exit 0
-  if ! mkdir "$c/lock" 2>/dev/null; then
-    [ -f "$c/lock/pid" ] && read -r pid < "$c/lock/pid"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then take_over "$pid" || exit 0
-    else
-      # A lock with no worker behind it was left by one that was killed. One being taken right now has no
-      # pid in it yet, for a moment, so a lock without one is left alone until it is a minute old.
-      if [ -z "$pid" ] && [ -z "$(find "$c/lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then exit 0; fi
-      rm -rf "$c/lock"
-      mkdir "$c/lock" 2>/dev/null || exit 0
-    fi
-  fi
-  lock_mine
-  lock_held || exit 0
+  # A lock that went away is free, so it is looked at again at once; one that is still there, a second later.
+  until lock_look; do
+    looked=$(( looked + 1 ))
+    [ "$looked" -lt 30 ] || exit 0
+    [ ! -d "$c/lock" ] || sleep 1
+  done
   # A worker killed hard (a shutdown, Task Manager) leaves what it heard behind, names and all, so the
   # next one clears it first. Its scratch files live in the clone's own notes, and are cleared with it:
   # nothing is left in the system's temp folder, where nobody would look again (the review's P2).
@@ -2523,6 +2567,8 @@ worker_main() {
     fi
     # Nothing is sent before the person has been told what it shares (above NEWS_LINE).
     if [ ! -f "$c/told" ]; then give_up "$SENTWITH" "$c"; rm -f "$c/sentwith"; log "presence: worker $$ ends: its person has not been told what it shares"; exit 0; fi
+    # A lock that has gone, though this worker runs, is made again. One that another worker holds is left to it.
+    lock_held || { mkdir "$c/lock" 2>/dev/null && lock_mine; }
     if [ -f "$c/lock/stop" ]; then log "presence: worker $$ ends: a newer copy of the plugin takes over"; exit 0; fi
     if ! lock_held; then log "presence: worker $$ ends: the lock is not its own"; exit 0; fi
     if plugin_gone; then log "presence: worker $$ ends: $GONE"; exit 0; fi

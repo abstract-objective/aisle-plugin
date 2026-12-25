@@ -1543,6 +1543,9 @@ function joinPlan(planText, doneText) {
   return `${plan}${!plan || plan.endsWith('\n') ? '' : eol}${DONE_JOIN}${eol}${done}`;
 }
 
+/** The line of a job whose own name reads as one parsePlan gives (a heading's kind and number, a job's that has none). A line begins after "\n" alone: a "^" would begin one after U+2028 too. */
+const GIVEN_NAME = /(?<![^\n])[^\S\n]*(?:(?:[-*+]|\d+[.)])[^\S\n]+)?job[^\S\n]+((?:owner|overseer|domain|sub-domain|job)-\d+)[^\S\n]*:/gi;
+
 /**
  * PLAN.md text → { root, nodes, byId, problems, notes, proofFrom, strictFrom, goal, goalTree } (the Owner line's dates and the
  * project's goal, D203, '' when none).
@@ -1563,6 +1566,10 @@ function parsePlan(text) {
   const nodes = [];
   const byId = new Map();
   const counters = {};
+  // A name given below (a heading's kind and number, a job's that has none) keeps clear of the jobs' own: a job somebody named
+  // "domain-1" lost its name, or its place, to a heading, and an edit of it or a Blocks on it went there (mission fuzz).
+  const taken = new Set(Array.from(String(text ?? '').matchAll(GIVEN_NAME), (m) => m[1]));
+  const given = (k) => { do counters[k] = (counters[k] || 0) + 1; while (taken.has(`${k}-${counters[k]}`)); return `${k}-${counters[k]}`; };
   const dupNext = new Map();
   let root = null;
   const stack = [];
@@ -1652,14 +1659,12 @@ function parsePlan(text) {
     let id;
     if (kind === 'Job') {
       id = label || null;
-      if (!id) { counters.job = (counters.job || 0) + 1; id = `job-${counters.job}`; problems.push(`line ${lineNo}: a Job with no id; called it ${id}`); }
+      if (!id) { id = given('job'); problems.push(`line ${lineNo}: a Job with no id; called it ${id}`); }
       // A repeated id takes the first free "#n" from 2; where the last search for this id stopped is kept, as every
       // number below it is taken (ids are never removed), so a plan of one id repeated is not read in its square.
       if (byId.has(id)) { let n = dupNext.get(id) || 2; while (byId.has(`${id}#${n}`)) n++; dupNext.set(id, n + 1); problems.push(`line ${lineNo}: job id ${q(id)} is used twice; this one is ${q(`${id}#${n}`)}`); id = `${id}#${n}`; }
     } else {
-      const k = kind.toLowerCase();
-      counters[k] = (counters[k] || 0) + 1;
-      id = `${k}-${counters[k]}`;
+      id = given(kind.toLowerCase());
     }
 
     let status = f.status;
@@ -1945,7 +1950,7 @@ function parsePlan(text) {
       let parent = stack.at(-1);
       if (!parent) {
         if (!root) {
-          root = { id: 'owner-0', kind: 'Owner', rank: 0, indent: -1, line: 0, name: '(no owner line)', title: '', owner: '', agent: '', status: null, blockedBy: [], doneWhen: '', extra: [], notes: [], parent: null, children: [] };
+          root = { id: taken.has('owner-0') ? given('owner') : 'owner-0', kind: 'Owner', rank: 0, indent: -1, line: 0, name: '(no owner line)', title: '', owner: '', agent: '', status: null, blockedBy: [], doneWhen: '', extra: [], notes: [], parent: null, children: [] };
           nodes.unshift(root);
           byId.set(root.id, root);
           problems.push('the plan has no Owner line; one was assumed');
@@ -1966,7 +1971,7 @@ function parsePlan(text) {
 
   if (inFence || planFence) problems.push('a code fence is never closed');
   if (!root) {
-    root = { id: 'owner-0', kind: 'Owner', rank: 0, indent: -1, line: 0, name: '(empty plan)', title: '', owner: '', agent: '', status: null, blockedBy: [], doneWhen: '', extra: [], notes: [], parent: null, children: [] };
+    root = { id: taken.has('owner-0') ? given('owner') : 'owner-0', kind: 'Owner', rank: 0, indent: -1, line: 0, name: '(empty plan)', title: '', owner: '', agent: '', status: null, blockedBy: [], doneWhen: '', extra: [], notes: [], parent: null, children: [] };
     nodes.unshift(root);
     byId.set(root.id, root);
     problems.push('no plan lines were found');

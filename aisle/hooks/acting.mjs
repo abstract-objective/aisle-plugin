@@ -84,7 +84,7 @@ async function gitsOf($, tool, command) {
     const git = gitSub(w), to = gitFolder(git, from, pointed), dir = to === null ? null : told(to);
     const stands = async () => { try { return dir !== null && (dir === cwd || (await $.fs.exists(dir))); } catch { return true; } };
     gits.push({ w, at, dir, sure: sure[at], ...git, stands, ask: async (argv, none = 0) => {
-      const r = await $.process.run(['git', '-C', dir, ...argv], { timeoutMs: LOOK_MS });
+      const r = await $.process.run(['git', '-c', 'core.quotePath=false', '-C', dir, ...argv], { timeoutMs: LOOK_MS });
       if (r.exitCode !== 0 && r.exitCode !== none) throw new Error(`git ${argv[0]} failed`);
       return String(r.stdout ?? '');
     } });
@@ -98,7 +98,10 @@ async function gitsOf($, tool, command) {
 async function lookIn($, dir, end, what) {
   let top = null;
   const run = async (until, ...args) => {
-    const r = await $.process.run(['git', '-C', dir, ...args], { timeoutMs: Math.max(1, until - (await nowOf($))) });
+    const ask = async () => $.process.run(['git', '-c', 'core.quotePath=false', '-C', dir, ...args], { timeoutMs: Math.max(1, until - (await nowOf($))) });
+    let r = await ask().catch(() => null);
+    // A busy Windows does not always start a program, or it ends one with a code that git never has: once more.
+    if (!r || (!r.isStdoutTruncated && !(r.exitCode !== null && r.exitCode >= 0 && r.exitCode < 256))) r = await ask();
     return r.isStdoutTruncated ? { much: true } : { code: r.exitCode, out: String(r.stdout ?? '') };
   };
   const answer = async ({ git, head, file, from, size, brief }) => {

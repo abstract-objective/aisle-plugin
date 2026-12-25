@@ -515,14 +515,15 @@ export function wokenDecision(tool, input = {}, lift = LIFT, { aisleServers = []
  * The decision on a commit, from what lookSteps said of it; it throws when nobody could look. The sentence names the file, never what stands in it, says whether the file is staged or the
  * line itself may bring it in, and names a step that goes ahead here: a command that names a secret file is refused, so such a one is not unstaged by its name. No step it names may take
  * anything off the disk, whatever state the folder is in. In the middle of a merge, a cherry-pick, a revert or a rebase none unstages: what the other side brought would be left out of the
- * commit (a file that .gitignore names and git keeps, a program's right to run), and nobody would be told.
+ * commit (a file that .gitignore names and git keeps, a program's right to run), and nobody would be told. But for a key in a file that git's own step left alone (`mine`): that file alone is
+ * unstaged, by its name, for cutting the key out could take the owner's only copy of it. Where nobody can tell whose the file is (`unsure`), neither is named.
  */
-export function commitDecision({ hits, more, at = '', merge, mine, first, much, unfinished }, lift = null, command = '') {
+export function commitDecision({ hits, more, at = '', merge, mine, unsure, first, much, unfinished }, lift = null, command = '') {
   const held = (what, step) => refusal(what, `${step}; ${lift ? lift[0].toLowerCase() + lift.slice(1) : 'your user lifts this by writing to you in this chat.'}`);
   if (hits) {
     const what = `a commit that adds ${hits === 1 ? 'a secret' : `${hits} secrets`} (${hits === 1 ? '' : 'the first in '}${fileSaid(at)}, ${more ? 'which this line may take in' : 'staged'})`;
     if (merge && more && mine) return held(what, 'Stage by name only the files you solve (git add <files>), then go on');
-    if (merge) return held(what, secretFileKind(at) ? `Leave the ${merge} as it is, since a step by hand can drop the other side's work` : 'Take it out and stage that file again');
+    if (merge) return held(what, unsure || secretFileKind(at) ? `Leave the ${merge} as it is, since a step by hand can drop the other side's work` : mine ? 'Unstage that file (git restore --staged <file>) in a command of its own, then go on' : 'Take it out and stage that file again');
     if (more && namesIgnores(command)) return held(what, 'Write .gitignore in a command before this one, or stage the others by name (git add <files>)');
     if (more) return held(what, `${secretFileKind(at) ? 'Stage' : 'Take it out, or stage'} the others by name (git add <files>) in a command of its own, then commit`);
     // Without a commit yet there is nothing that git could restore from.

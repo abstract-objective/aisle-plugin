@@ -920,7 +920,7 @@ export function wholeSince(messages) {
 
 /**
  * A file's step `run`, tried again for up to a second while another program holds the file (a virus scanner, a backup: EBUSY,
- * EPERM or EACCES on Windows), then as it fails.
+ * EPERM or EACCES on Windows, EPERM also for a file that is being removed in that instant), then as it fails.
  */
 export function whileHeld(run) {
   for (let i = 0; ; i++) {
@@ -2273,16 +2273,17 @@ export function runsForeman(info) {
  * ('wx'); a lock found free (no pid, a dead one, a reused one) is removed only while it still says what was judged, and
  * then created again with 'wx'; and LOCK_SETTLE_MS after taking it, the foreman reads it again and lets go if it is
  * not its own (another foreman removed it in the same instant, or an older foreman wrote over it). Only then is its
- * start file written.
+ * start file written. A file that cannot be read in that instant is looked at again (whileHeld), and never counts as
+ * one that is not there (lt2).
  *
  * A live pid whose start reads other than its start file still holds the lock when its command line runs foreman.mjs
  * (round 2): on Linux and WSL2 procInfo's start is btime + ticks, and btime moves when the clock is stepped (WSL2 after
  * the host sleeps, an NTP step), so a running foreman's start can seem to move. Start and command line, as sameProcess.
  */
-export async function takeLock(machine, dir = tmpdir(), { procInfo: procOf = procInfo } = {}) {
+export async function takeLock(machine, dir = tmpdir(), { procInfo: procOf = procInfo, readFile = readFileSync } = {}) {
   const lock = join(dir, `aisle-foreman-${machine.toLowerCase()}.lock`), startFile = `${lock}.start`;
   const held = (pid, why = '') => new Error(`another foreman runs as ${machine} on this computer (pid ${pid}${why ? `: ${why}` : ''}); two under one name would both win one claim`);
-  const read = (file) => { try { return readFileSync(file, 'utf8'); } catch (e) { if (e?.code === 'ENOENT') return null; throw e; } };
+  const read = (file) => { try { return whileHeld(() => readFile(file, 'utf8')); } catch (e) { if (e?.code === 'ENOENT') return null; throw e; } };
   const pidIn = (text) => Number(String(text ?? '').trim().split(/\s+/)[0]);
   const self = (await procOf(process.pid))?.at;
   const start = new Date(Number.isFinite(self) ? self : Date.now() - process.uptime() * 1000).toISOString();

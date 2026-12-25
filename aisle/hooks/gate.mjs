@@ -1545,6 +1545,17 @@ export function gitNamesNpmrc(command, cmds) {
 }
 
 /**
+ * A file's name as a difference has it → the name itself, as git gives it with `-z` and takes it in a command. With a quote, a backslash, a tab, a line end or another control character in it
+ * git puts the name in quotes and writes each of these with a backslash; so it does with every letter outside ASCII, byte by byte in numbers, unless it was started with core.quotePath=false.
+ */
+export function ownName(said) {
+  const byte = (n) => `%${n.toString(16).padStart(2, '0')}`, signs = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+  try { return said.includes('\\') ? decodeURIComponent(said.replace(/%/g, '%25').replace(/\\([0-7]{3}|.)/gs, (_, x) => byte(x.length === 3 ? parseInt(x, 8) & 255 : signs[x] ?? x.charCodeAt(0)))) : said; } catch { return said; }
+}
+/** The other way, for a name that the look writes into a difference itself. */
+const asGit = (name) => name.replace(/[\u0000-\u001f\u007f"\\]/g, (c) => `\\${c.charCodeAt(0).toString(8).padStart(3, '0')}`);
+
+/**
  * The secrets that a difference adds, as diffSecretHits counts them → [{ file, line, made, adds }]: `line` is the added line that holds one, '' where the file's name says it. Of such a one
  * `made` tells whether the file is new under this name, and `adds` holds the lines that are added to it, null where the difference shows none (a binary file, or a name alone).
  */
@@ -1559,7 +1570,7 @@ export function diffSecrets(diff) {
     if (inside && line.startsWith('+')) one.adds.push(line);
     const hidden = /^Binary files .+ and "?b\/(.+?)"? differ$/.exec(line), named = hidden ?? /^\+\+\+ "?b\/(.+?)"?\s*$/.exec(line) ?? /^(?:rename|copy) to "?(.+?)"?$/.exec(line);
     if (named) {
-      file = named[1].trim();
+      file = ownName(named[1].trim());
       npmrc = NPMRC.test(file.split('/').pop());
       if (file !== counted && (!npmrc || hidden) && secretFileKind(file)) { one = { file, line: '', made, adds: null }; found.push(one); counted = file; }
       continue;
@@ -1575,7 +1586,7 @@ export function diffSecrets(diff) {
  * engine/aisle/secrets.mjs, which the overseer runs before it merges (closed there); a count for the secrets rule's
  * state.scan when the project has no scan of its own (cl4a/wishes.md 2). An .npmrc counts by its added lines, not its
  * name: a project's often sets only registry= or engine-strict=, and one line in a token form (NPMRC_TOKEN) is a secret,
- * unless its value is only an environment reference (NPMRC_ENV). A name with a letter outside ASCII in it stands in quotes. Of a file that only
+ * unless its value is only an environment reference (NPMRC_ENV). A name may stand in quotes there: ownName. Of a file that only
  * moved, and of one that git takes for a binary file (a .pfx, or what .gitattributes calls so), there is its name alone: in the second case
  * an .npmrc counts too, as nobody saw its lines.
  */
@@ -1741,7 +1752,7 @@ export function foldersTold(command, cmds) {
 }
 
 /** A new file as git shows one in a difference: its name, and its lines as added ones; of a binary one (to git: a zero byte in the first 8,000) its name alone. */
-export const asNewFile = (name, text) => `diff --git a/${name} b/${name}\n${text.slice(0, 8000).includes('\0') ? `Binary files /dev/null and b/${name} differ` : `+++ b/${name}\n${text.split(/\r?\n/).map((l) => `+${l}`).join('\n')}`}\n`;
+export const asNewFile = (name, text) => `diff --git a/${asGit(name)} b/${asGit(name)}\n${text.slice(0, 8000).includes('\0') ? `Binary files /dev/null and b/${asGit(name)} differ` : `+++ b/${asGit(name)}\n${text.split(/\r?\n/).map((l) => `+${l}`).join('\n')}`}\n`;
 
 /**
  * When the look at what a commit would take has to be done, in milliseconds from its start; how much text one answer holds (the app gives a hook no more of what a program writes),
@@ -1761,7 +1772,7 @@ const KEY_LINES = '(aisle_|aisle-at_|aisle-rt_|aisle-ac_|watch_|inv_)[[:alnum:]_
  * step a refusal names hangs on it. `commit`: whether a commit is made in this folder, `takes`, `paths` and `ended`: commitTakes',
  * `ignored`: ignoredFirst's rules. It is made once, before the line runs.
  * → { hits, at, merge }: so many secrets in the staged change, the first of them in the file `at`; `merge`: what git stands in the middle of ('merge', 'cherry-pick', 'revert', 'rebase'), or
- * false. With `more` they are in what the line itself stages or names, and with `mine` too git's own step does not touch that file. `first`: there is no commit yet. { hits: 0 }; { unfinished }: it was too much for the time, or with `much` too much text to read; undefined: git itself could not say.
+ * false. With `more` they are in what the line itself stages or names. `mine`: git's own step does not touch that file (asked with `more`, and of a key that is staged, where it may be `unsure` too). `first`: there is no commit yet. { hits: 0 }; { unfinished }: it was too much for the time, or with `much` too much text to read; undefined: git itself could not say.
  */
 export function* lookSteps({ commit = true, takes = '', paths = [], ended = false, ignored = [] }) {
   let late = false, much = false, sure = true, sides = null, merge = false, theirs = [];
@@ -1802,7 +1813,7 @@ export function* lookSteps({ commit = true, takes = '', paths = [], ended = fals
       const files = said(yield { git: [...SCAN_DIFF, '--name-only', '-z', `-G${KEY_LINES}`, ...args] })?.split('\0', 61).filter(Boolean) ?? [];
       much ||= files.length > 60;
       if (files.length) a = yield { git: ['grep', ...(args[0] === '--cached' ? ['--cached'] : []), '-I', '-z', '--full-name', '--no-line-number', '--no-column', '-E', '-e', KEY_LINES, '--', ...files.map((f) => `:(top,literal)${f}`)] };
-      if (a.code === 0) a.out = a.out.split('\n').map((l) => l.split('\0')).map(([f, l]) => (l === undefined ? '' : `+++ b/${f}\n+${l}\n`)).join('');
+      if (a.code === 0) a.out = [...a.out.matchAll(/([^\0]+)\0([^\n]*)\n?/g)].map(([, f, l]) => `+++ b/${asGit(f)}\n+${l}\n`).join('');
       else if (a.code === 1) a = { code: 0, out: '' };
     }
     const lines = said(a), found = each(`${text}${lines ?? ''}`);
@@ -1810,7 +1821,9 @@ export function* lookSteps({ commit = true, takes = '', paths = [], ended = fals
   }
   // An added line without the marks before it: git puts two there in a file that is still in conflict.
   const bare = (line) => line.replace(/^[+ ]+/, '');
-  const head = function* (name) { const a = yield { head: name, brief: true }; return a.code === 0 ? a.out.trim() : ''; };
+  // (`blind`: git was asked for one of its marks and gave no answer, which is not the answer that there is none.)
+  let blind = false;
+  const head = function* (name) { const a = yield { head: name, brief: true }; blind ||= a.code !== 0 && a.code !== 1; return a.code === 0 ? a.out.trim() : ''; };
   const within = function* (one, tip) { return Boolean(one && tip) && (yield { git: ['merge-base', '--is-ancestor', one, tip], brief: true }).code === 0; };
   // A name that git keeps in its folder and that is none of its own: in a linked worktree it is found by that one's name.
   function* kept(name) {
@@ -1826,12 +1839,15 @@ export function* lookSteps({ commit = true, takes = '', paths = [], ended = fals
     const other = yield* head('MERGE_HEAD'), picked = yield* head('CHERRY_PICK_HEAD'), undone = yield* head('REVERT_HEAD'), stop = yield* head('REBASE_HEAD');
     // REBASE_HEAD stays behind when a rebase is over, and where git stops to have a commit changed it names that very one. The commit of a rebase is still to be made only while its folder is
     // there, and AUTO_MERGE, which git writes at a conflict and takes away with the next commit, reset or change of branch.
-    const tip = stop && (yield* head('AUTO_MERGE')) ? (yield* kept('rebase-merge/orig-head')) || (yield* kept('rebase-apply/orig-head')) : '', again = tip && stop;
+    // At a stop to have a commit changed git keeps that one in `amend`; there AUTO_MERGE may be of a stash that came back. A fixup or squash in conflict has `amend` too, but it is still to be made:
+    // there git also keeps, in `rewritten-pending`, the commit that it goes into.
+    const tree = stop ? yield* head('AUTO_MERGE') : '', tip = tree && (!(yield* kept('rebase-merge/amend')) || (yield* kept('rebase-merge/rewritten-pending'))) ? (yield* kept('rebase-merge/orig-head')) || (yield* kept('rebase-apply/orig-head')) : '', again = tip && stop;
     merge = other ? 'merge' : again ? 'rebase' : picked ? 'cherry-pick' : undone ? 'revert' : false;
     theirs = other ? [`HEAD...${other}`] : again ? [`${again}^`, again] : picked ? [`${picked}^`, picked] : [undone, `${undone}^`];
     if (ended) return;
     if (other) sides.push(other);
-    if (yield* within(again, tip)) sides.push(again, yield* head('HEAD'));
+    // Where that commit was made by hand and a stash came back behind it, AUTO_MERGE is of the stash. So what that commit held has to stand in AUTO_MERGE, too (fresh).
+    if (yield* within(again, tip)) sides.push([again, tree], yield* head('HEAD'));
     if (yield* within(picked, 'HEAD')) sides.push(picked);
     if (yield* within(undone, 'HEAD')) sides.push(`${undone}^`);
   }
@@ -1843,25 +1859,52 @@ export function* lookSteps({ commit = true, takes = '', paths = [], ended = fals
     yield* where();
     const at = args[0] === '--cached' ? 1 : 0, safe = [late, much, sure];
     for (const side of sides) {
-      [late, much, sure] = [false, false, true];
-      const there = side && found.length ? yield* differs(...args.slice(0, at), side, ...args.slice(at)) : null;
-      // Only a whole answer takes one away: what half a one leaves out would count as held there.
-      if (there && !late && !much && sure) found = found.flatMap((x) => {
-        const y = there.find((o) => x.file === o.file && bare(x.line) === bare(o.line));
-        if (!y || x.line || !x.adds || !y.adds || (x.made && y.made)) return y ? [x] : [];
-        const lines = new Set(y.adds.map(bare)), adds = x.adds.filter((l) => bare(l).trim() && lines.has(bare(l)));
-        return adds.length ? [{ ...x, adds }] : [];
+      const all = [];
+      for (const one of [].concat(side)) {
+        [late, much, sure] = [false, false, true];
+        let there = one && found.length ? yield* differs(...args.slice(0, at), one, ...args.slice(at)) : null;
+        // (Not what was in conflict or still is: of a film or a key file that both changed, git keeps ours in there.)
+        if (there?.length && all.length) { const tried = new Set((yield { git: ['ls-files', '-u', '--resolve-undo', '--full-name', '-z', '--', ':/'], brief: true }).out?.split('\0').map((l) => l.slice(l.indexOf('\t') + 1))); there = there.filter((o) => !tried.has(o.file)); }
+        // Only a whole answer takes one away: what half a one leaves out would count as held there.
+        all.push(there && !late && !much && sure ? there : null);
+      }
+      if (all.every(Boolean)) found = found.flatMap((x) => {
+        const left = all.flatMap((there) => {
+          const y = there.find((o) => x.file === o.file && bare(x.line) === bare(o.line));
+          if (!y || x.line || !x.adds || !y.adds || (x.made && y.made)) return y ? [x] : [];
+          const lines = new Set(y.adds.map(bare)), adds = x.adds.filter((l) => bare(l).trim() && lines.has(bare(l)));
+          return adds.length ? [{ ...x, adds }] : [];
+        });
+        return left.length > 1 && left[0].adds ? [{ ...x, adds: [...new Set(left.flatMap((y) => y.adds))] }] : left.slice(0, 1);
       });
     }
     // A side that git cannot say anything of takes nothing away, and is no reason to stop by itself.
     [late, much, sure] = safe;
     return found;
   }
-  // The answer on `hits`: `mine` where what git stands in the middle of does not touch the first of them, `first` where the project has no commit yet.
+  // How a file that is staged with a key in it stands to what git is in the middle of, by what git's own answers show. 'theirs': git wrote it itself at this stop, so nothing of our own that was not
+  // saved stood in it. 'mine': nothing in it is of the other side; unstaged by its name it is whole on the disk, and all that they brought is still in the commit. '' where neither is shown:
+  // AUTO_MERGE, what git made at a stop, may be of an earlier one, as some ways to merge write none; a file that .gitattributes keeps from being merged stands in it as in HEAD; one of theirs that is
+  // staged no more was perhaps moved by hand, to this very name; a name like [id].js fits others too; of a file that is gone from the disk git's index has the only copy.
+  function* stands(file) {
+    const names = function* (...args) { const a = yield { git: ['diff', '--name-only', '--no-renames', '-z', ...args, '--'], brief: true }; return a.code === 0 ? new Set(a.out.split('\0').filter(Boolean)) : null; };
+    const tree = yield* head('AUTO_MERGE'), now = (yield* head('HEAD')) || 'HEAD', changed = yield* names(...theirs), made = tree && (yield* names(now, tree));
+    if (!changed || !made || ![...changed].some((f) => made.has(f))) return '';
+    if (changed.has(file) || made.has(file)) return changed.has(file) && made.has(file) ? 'theirs' : '';
+    const gone = yield* names('--cached', '--diff-filter=D', tree);
+    if (!gone || [...gone].some((f) => made.has(f))) return '';
+    // What the step takes in, asked as the step names it: this file alone. A rebase does not go on beside a change of a file that git holds, so there it has to be a new one.
+    const step = (yield { git: ['diff', '--cached', '--name-status', '--no-renames', '-z', now, '--', `:(top)${file}`], brief: true }).out;
+    return (step === `A\0${file}\0` || (merge !== 'rebase' && step === `M\0${file}\0`)) && (yield { file, from: 0, size: 1, brief: true }).code === 0 ? 'mine' : '';
+  }
+  // The answer on `hits`: `mine` where what git stands in the middle of does not touch the first of them, `unsure` where nobody can tell that of a staged one, `first` where there is no commit yet.
   function* told(hits, more) {
     yield* where();
     const said = { hits: hits.length, ...(more ? { more } : {}), at: hits[0].file, merge };
+    // Nobody can tell whether git stands in the middle of something: then no step is named that would drop what another side brought.
+    if (blind && !merge) return { ...said, merge: 'merge', unsure: true };
     if (merge && more) { const a = yield { git: ['diff', '--name-only', ...theirs, '--', `:(top,literal)${said.at}`], brief: true }; if (a.code === 0 && !a.out.trim()) said.mine = true; }
+    if (merge && !more && hits[0].line) { const how = yield* stands(said.at); if (how !== 'theirs') said[how ? 'mine' : 'unsure'] = true; }
     if (!merge && !more && (yield { git: ['rev-parse', '-q', '--verify', 'HEAD'], brief: true }).code === 1) said.first = true;
     return said;
   }
@@ -2093,13 +2136,14 @@ export const RULES = Object.freeze([
         if (state.scan?.unfinished) return say('what this commit would take could not be looked through for secrets in 15 seconds', 'no commit that nobody looked through', `try again, or ${apart.replace('the other', 'some')}`);
         const hits = state.scan?.hits;
         if (typeof hits !== 'number') throw new Error('the secret scan of the staged change gave no count');
-        const { more, at, merge, mine, first: none } = state.scan, found = `the secret scan found ${hits} secret${hits === 1 ? '' : 's'}`, first = hits === 1 ? '' : 'the first in ', name = fileSaid(at ?? '');
+        const { more, at, merge, mine, unsure, first: none } = state.scan, found = `the secret scan found ${hits} secret${hits === 1 ? '' : 's'}`, first = hits === 1 ? '' : 'the first in ', name = fileSaid(at ?? '');
         if (hits > 0 && more && (!merge || mine)) return say(`${found}${name && `${first ? `, ${first}` : ' in '}${name}`}, and this command stages or names files itself`, 'no commit with a secret', merge ? 'stage by name only the files you solve (git add <files>); then go on'
           : namesIgnores(command) ? 'write .gitignore in an earlier command, or stage the others by name (git add <files>)' : apart);
-        // In the middle of a merge, a cherry-pick, a revert or a rebase nothing is unstaged: what the other side brought would be left out of the commit, and nobody would be told.
-        if (hits > 0 && merge && secretFileKind(at ?? '')) return say(`${hits} secret${hits === 1 ? '' : 's'} in ${more ? 'what this command stages' : 'the staged change'} (${first}${name})`, 'taken out by hand, the other side\'s work can be lost',
+        // In the middle of a merge, a cherry-pick, a revert or a rebase nothing is unstaged: what the other side brought would be left out of the commit, and nobody would be told. But for a key in a
+        // file that git's own step left alone (`mine`): that file alone, by its name. Where nobody can tell whose the file is (`unsure`), neither is it unstaged nor is anything cut out of it.
+        if (hits > 0 && merge && (unsure || secretFileKind(at ?? ''))) return say(`${hits} secret${hits === 1 ? '' : 's'} in ${more ? 'what this command stages' : 'the staged change'} (${first}${name})`, 'taken out by hand, the other side\'s work can be lost',
           `leave the ${merge} as it is; write "Need: <job> <what> <why>" in RESUME.md`);
-        if (hits > 0) return say(`${found} in ${more ? 'what this command stages' : 'the staged change'}${name && ` (${first}${name})`}`, 'no commit with a secret', merge ? 'take it out and stage that file again; then go on'
+        if (hits > 0) return say(`${found} in ${more ? 'what this command stages' : 'the staged change'}${name && ` (${first}${name})`}`, 'no commit with a secret', merge ? (mine ? 'unstage that file (git restore --staged <file>) in a command of its own; then go on' : 'take it out and stage that file again; then go on')
           : `take it out, or unstage all (git ${none ? 'read-tree --empty' : 'restore --staged :/'}) and stage the others by name; then commit`);
       }
       return ALLOW;
@@ -3310,7 +3354,7 @@ function takenHere({ fs, root }, command, cmds) {
 /**
  * What a commit would take, looked through for secrets by lookSteps, whose answers it gives; `what`: takenHere's. { moved }: see gitEnv. Under a foreman git is asked in a folder of the
  * foreman's own, which knows nothing of a merge in this one. Which commit stands on its other side is then read from the file in this folder's own git, and no git runs in there, as a
- * worker's settings for it could start a program.
+ * worker's settings for it could start a program. core.quotePath=false: git writes a name with letters outside ASCII as it is, in each answer the same.
  */
 export function commitLook({ fs, path, cp, root, began = Date.now() }, what) {
   const env = gitEnv({ fs, path }, root);
@@ -3318,8 +3362,8 @@ export function commitLook({ fs, path, cp, root, began = Date.now() }, what) {
   if (!fs.existsSync(`${root}/.git`)) return undefined;
   const own = process.env.AISLE_GIT && env.GIT_INDEX_FILE ? path.dirname(env.GIT_INDEX_FILE) : '';
   const answer = ({ git, head, file, from, size, brief }) => {
-    const left = began + LOOK_MS + (brief ? MARK_MS : 0) - Date.now();
-    if (left <= 0) return { late: true };
+    const left = () => began + LOOK_MS + (brief ? MARK_MS : 0) - Date.now();
+    if (left() <= 0) return { late: true };
     let h;
     try {
       if (file && !from && fs.lstatSync(`${root}/${file}`).isSymbolicLink()) return { code: 0, out: fs.readlinkSync(`${root}/${file}`) };
@@ -3329,7 +3373,10 @@ export function commitLook({ fs, path, cp, root, began = Date.now() }, what) {
         return file ? { code: 0, out } : { code: commit ? 0 : 1, out: commit };
       }
     } catch { return { code: 1 }; } finally { if (h !== undefined) fs.closeSync(h); }
-    const r = cp.spawnSync('git', ['-c', 'core.fsmonitor=false', '-C', root, ...(git ?? ['rev-parse', '-q', '--verify', `${head}^{}`])], { env, encoding: 'utf8', timeout: left, maxBuffer: SAID_BYTES, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const ask = () => cp.spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-C', root, ...(git ?? ['rev-parse', '-q', '--verify', `${head}^{}`])], { env, encoding: 'utf8', timeout: Math.max(1, left()), maxBuffer: SAID_BYTES, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    let r = ask();
+    // A busy Windows does not always start a program, or it ends one with a code that git never has: once more.
+    if (!/^(?:ENOBUFS|ETIMEDOUT)$/.test(r.error?.code ?? '') && !(r.status >= 0 && r.status < 256 && r.status !== null)) r = ask();
     return r.error?.code === 'ENOBUFS' ? { much: true } : r.error?.code === 'ETIMEDOUT' ? { late: true } : { code: r.status, out: r.stdout };
   };
   const steps = lookSteps(what);
